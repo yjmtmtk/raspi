@@ -25,7 +25,8 @@ wireplumber \
 libgl1-mesa-dri \
 libegl1 \
 fonts-ipafont-gothic \
-fonts-ipafont-mincho
+fonts-ipafont-mincho \
+cec-utils
 
 echo ""
 echo "自動ログイン設定 (Console)"
@@ -97,6 +98,11 @@ if [ "$KEYBOARD_PRESENT" -gt 0 ]; then
 fi
 
 if [[ -z "$WAYLAND_DISPLAY" && "$(tty)" == "/dev/tty1" ]]; then
+    
+    echo "on 0" | cec-client -s -d 1 >/dev/null 2>&1
+    sleep 1
+    echo "as" | cec-client -s -d 1 >/dev/null 2>&1
+    
     while true
     do
         sway
