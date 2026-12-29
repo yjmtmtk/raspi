@@ -87,12 +87,17 @@ bash v004.sh       # 縦画面は bash v004.sh 90
 
 `v001`〜`v003` を入れた端末にも、そのまま上から入れられます。URL と、サイトが端末に保存した内容（ログインなど）は引き継ぎます。
 
-URLを後から変更する場合:
+### URL を変える
 
 ```bash
-echo "https://example.com/signage" | sudo tee /boot/firmware/kiosk_url.txt
-sudo reboot
+kiosk-url
 ```
+
+今の URL が出るので、新しい URL を貼り付けて Enter を押します。数秒で画面が切り替わり、再起動はいりません。何も入れずに Enter を押せば、変わりません。
+
+`kiosk-url "https://example.com/signage"` のように、1 行で変えることもできます。そのときは、URL を `"` で囲んでください（囲まないと、`&` の後ろが切れます）。
+
+SSH で入ったときも、[メンテナンスモード](#メンテナンスモード)でも使えます。メンテナンスモードでは、変えた後に `sudo reboot` を実行してください。`v003` までの端末では、`/boot/firmware/kiosk_url.txt` を書き換えて再起動します。
 
 ### 4. 再起動
 

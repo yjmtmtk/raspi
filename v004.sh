@@ -8,6 +8,7 @@
 #
 # 入れた後は、同じことを kiosk-setup でできる。
 #
+#   kiosk-url             表示する URL を変える
 #   kiosk-setup 90        向きを変える
 #   kiosk-setup undo      v004 を入れる前の状態に戻す
 #
@@ -40,6 +41,7 @@ FILES=(
   /usr/local/bin/kiosk
   /usr/local/bin/kiosk-tv
   /usr/local/bin/kiosk-status
+  /usr/local/bin/kiosk-url
   "$SETUP"
   "$HOME/.config/sway/config"
   "$HOME/.config/wireplumber/wireplumber.conf.d/50-kiosk.conf"
@@ -153,6 +155,7 @@ setup() {
   write_kiosk
   write_tv
   write_status
+  write_url
   write_user_files "$rotate"
   [ "$self" = "$SETUP" ] || put 755 "$SETUP" <"$self"
 
@@ -174,7 +177,7 @@ setup() {
   fi
 
   echo
-  echo "できました。向きを変えるときは kiosk-setup 90、入れる前に戻すときは kiosk-setup undo です。"
+  echo "できました。URL を変えるときは kiosk-url、向きを変えるときは kiosk-setup 90、入れる前に戻すときは kiosk-setup undo です。"
   restart
 }
 
@@ -413,15 +416,17 @@ def with_ip(url):
     return f"{base}{'&' if '?' in base else '?'}ip={ip}{mark}{fragment}"
 
 
-def wait_for_site(url):
+def wait_for_site():
     """サイトが返事をするまで待つ。時計合わせが済むまでの証明書エラーも、ここで待つ"""
-    if not url.startswith(("http://", "https://")):
-        return
-    parts = urlsplit(url)
-    origin = f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}/"
     deadline = time.monotonic() + NETWORK_WAIT
+    reason = ""
     while time.monotonic() < deadline:
+        url = read_url()  # 待っている間に kiosk-url で変わることがある
+        if not url.startswith(("http://", "https://")):
+            return
         try:
+            parts = urlsplit(url)
+            origin = f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}/"
             urllib.request.urlopen(origin, timeout=5).close()
             return
         except urllib.error.HTTPError:
@@ -634,13 +639,13 @@ def main():
     fcntl.flock(guard, fcntl.LOCK_EX)
 
     threading.Thread(target=set_volume, daemon=True).start()
-    home = read_url()
-    wait_for_site(home)
+    wait_for_site()
     prepare_profile()
 
     pause = 1
     while sway_alive():
         started = time.monotonic()
+        home = read_url()  # kiosk-url で変わっていれば、新しい方を開く
         browser = Browser(with_ip(home))
         try:
             reason = watch(browser, home)
@@ -651,7 +656,10 @@ def main():
         for lock in PROFILE.glob("Singleton*"):
             lock.unlink(missing_ok=True)
         # すぐ落ちるのを繰り返すときは、間をあける
-        pause = 1 if time.monotonic() - started > 60 else min(pause * 2, 30)
+        if time.monotonic() - started > 60 or read_url() != home:
+            pause = 1
+        else:
+            pause = min(pause * 2, 30)
         log(f"{reason}。{pause} 秒後に開き直します")
         time.sleep(pause)
 
@@ -741,6 +749,56 @@ for c in /sys/class/video4linux/video*; do
 done | sort -u | sed 's/^/  /'
 echo "最近の記録:"
 journalctl -b -t kiosk -t kiosk-tv -n 15 --no-pager -o short 2>/dev/null | sed 's/^/  /'
+EOF
+}
+
+# 表示する URL を変えるコマンド
+write_url() {
+  put 755 /usr/local/bin/kiosk-url <<'EOF'
+#!/bin/bash
+# kiosk-url              今の URL を見て、新しい URL を入れる
+# kiosk-url "https://…"  すぐに変える
+
+FILE=/boot/firmware/kiosk_url.txt
+BROWSER='^/usr/lib/chromium/chromium .*--remote-debugging-pipe'
+
+die() { echo "変えませんでした: $*" >&2; exit 1; }
+
+if [ $# -gt 1 ]; then
+  die "URL に空白が入っています。kiosk-url だけを実行して、後から貼り付けてください"
+elif [ $# -eq 1 ]; then
+  url=$1
+else
+  echo "今の URL: $(cat "$FILE" 2>/dev/null)"
+  read -r -p "新しい URL (変えないなら Enter だけ): " url
+fi
+
+# 前後の空白と、一緒に貼り付けた引用符を取る
+url=$(printf '%s' "$url" | sed -E "s/^[[:space:]\"']+//; s/[[:space:]\"']+\$//")
+if [ -z "$url" ]; then
+  echo "変えていません。"
+  exit 0
+fi
+[[ $url != *[[:space:]]* ]] || die "URL に空白が入っています"
+if [[ $url =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(:[0-9]+)?([/?#].*)?$ ]]; then
+  url="https://$url"
+fi
+[[ $url =~ ^(https?://[^/?#]+|file:///.) ]] || die "https:// か http:// で始まる URL を入れてください"
+
+# 途中で電源が切れても空にならないよう、書き終えてから入れ替える
+echo "$url" | sudo tee "$FILE.new" >/dev/null || die "保存できませんでした"
+sudo mv "$FILE.new" "$FILE" || die "保存できませんでした"
+sync
+echo "変えました: $url"
+
+# ブラウザを閉じると、見張りが新しい URL で開き直す
+if sudo pkill -TERM -f -- "$BROWSER"; then
+  echo "画面は数秒で切り替わります。"
+elif pgrep -x sway >/dev/null; then
+  echo "まもなく画面に出ます。"
+else
+  echo "次の起動から表示します。今すぐ表示するには sudo reboot を実行してください。"
+fi
 EOF
 }
 
