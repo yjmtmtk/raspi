@@ -2,16 +2,20 @@
 #
 # Raspberry Pi を、起動すると指定 URL を全画面で開く端末にする (Pi 4 / Pi 5)
 #
-#   bash v004.sh          横画面
-#   bash v004.sh 90       縦画面 (180 / 270 も可)
-#   bash v004.sh 90 https://example.com/   URL も一緒に指定
+#   curl -L https://pi.yjm.app | bash          横画面
+#   curl -L https://pi.yjm.app | bash -s 90    縦画面 (180 / 270 も可)
+#
+# このファイルを直接実行してもよい。URL も一緒に指定できる。
+#
+#   bash setup.sh 90 https://example.com/
 #
 # 入れた後は、同じことを kiosk-setup でできる。
 #
+#   kiosk-url             表示する URL を変える
 #   kiosk-setup 90        向きを変える
-#   kiosk-setup undo      v004 を入れる前の状態に戻す
+#   kiosk-setup undo      キオスクにする前の状態に戻す
 #
-# 何度実行してもよい。v001〜v003 を入れた端末にも、そのまま上から入れられる。
+# 何度実行してもよい。以前の番号つきの版 (v001〜v004) を入れた端末にも、そのまま上から入れられる。
 # 途中で失敗したら、変えた設定は自動で元に戻る。
 
 set -Eeuo pipefail
@@ -22,7 +26,7 @@ AUTOLOGIN=/etc/systemd/system/getty@tty1.service.d/autologin.conf
 SETUP=/usr/local/bin/kiosk-setup
 
 STATE=/var/lib/kiosk
-BEFORE=$STATE/before # v004 を入れる前の控え。最初の 1 回だけ取り、undo で使う
+BEFORE=$STATE/before # キオスクにする前の控え。最初の 1 回だけ取り、undo で使う
 RUN=$STATE/run       # 今回の実行の前の控え。成功したら消す。残っていれば、途中で止まったしるし
 
 # この設定が作るか書き換えるファイルの全部。控えを取るのも戻すのも、この一覧で行う
@@ -40,6 +44,7 @@ FILES=(
   /usr/local/bin/kiosk
   /usr/local/bin/kiosk-tv
   /usr/local/bin/kiosk-status
+  /usr/local/bin/kiosk-url
   "$SETUP"
   "$HOME/.config/sway/config"
   "$HOME/.config/wireplumber/wireplumber.conf.d/50-kiosk.conf"
@@ -109,7 +114,7 @@ setup() {
     *) die "向きは 0 / 90 / 180 / 270 のどれかです: $rotate" ;;
   esac
   self=$(realpath -- "${BASH_SOURCE[0]:-}" 2>/dev/null || true)
-  [ -f "$self" ] || die "ファイルに保存してから、bash v004.sh のように実行してください"
+  [ -f "$self" ] || die "ファイルに保存してから、bash setup.sh のように実行してください"
 
   model=$(tr -d '\0' 2>/dev/null </proc/device-tree/model || true)
   echo "機種: ${model:-不明} / 向き: $rotate"
@@ -153,6 +158,7 @@ setup() {
   write_kiosk
   write_tv
   write_status
+  write_url
   write_user_files "$rotate"
   [ "$self" = "$SETUP" ] || put 755 "$SETUP" <"$self"
 
@@ -169,24 +175,24 @@ setup() {
   step "片付け"
   commit
   # 中身は kiosk-setup に入ったので、ダウンロードしたものは消す。git で管理しているものは残す
-  if [[ $self != "$SETUP" && ${self##*/} == v004*.sh ]] && ! in_git "${self%/*}"; then
+  if [[ $self != "$SETUP" && ${self##*/} == setup*.sh ]] && ! in_git "${self%/*}"; then
     rm -f -- "$self" && echo "$self を消しました (次からは kiosk-setup で実行できます)"
   fi
 
   echo
-  echo "できました。向きを変えるときは kiosk-setup 90、入れる前に戻すときは kiosk-setup undo です。"
+  echo "できました。URL を変えるときは kiosk-url、向きを変えるときは kiosk-setup 90、元に戻すときは kiosk-setup undo です。"
   restart
 }
 
 undo() {
   STEPS=3
-  exists "$BEFORE" || die "控えがないので戻せません (v004 がまだ入っていないか、すでに戻してあります)"
+  exists "$BEFORE" || die "控えがないので戻せません (まだ導入していないか、すでに戻してあります)"
 
   step "いまの設定の控え"
   save "$RUN"
   CHANGED=1
 
-  step "v004 を入れる前の状態に戻す"
+  step "キオスクにする前の状態に戻す"
   restore "$BEFORE" undo
   echo "戻しました"
 
@@ -197,7 +203,7 @@ undo() {
   echo
   echo "入れたパッケージは、ほかで使っているかもしれないので残しています。"
   if [ -d ~/.config/kiosk-chromium ]; then
-    echo "v004 の間のログイン状態などは ~/.config/kiosk-chromium に残っています。不要なら消してください。"
+    echo "キオスクで使っていたログイン状態などは ~/.config/kiosk-chromium に残っています。不要なら消してください。"
   fi
   restart
 }
@@ -269,13 +275,12 @@ save() {
   sudo install -d -m 700 "$STATE" # 控えには URL が入るので、ほかのユーザーに見せない
   sudo mkdir -p "$dir.new/files"
   echo "$HOME" | sudo tee "$dir.new/home" >/dev/null
-  sudo touch "$dir.new/absent" "$dir.new/absent-dirs"
+  sudo touch "$dir.new/absent-dirs"
   for file in "${FILES[@]}"; do
     if exists "$file"; then
       sudo mkdir -p "$dir.new/files${file%/*}"
       sudo cp -a "$file" "$dir.new/files$file"
     else
-      echo "$file" | sudo tee -a "$dir.new/absent" >/dev/null
       parent=${file%/*}
       while ! exists "$parent"; do
         echo "$parent" | sudo tee -a "$dir.new/absent-dirs" >/dev/null
@@ -291,6 +296,7 @@ save() {
 # 控えのとおりに戻す。1 つずつ入れ替えるので、途中で止まってもやり直せる
 restore() {
   local dir=$1 undo=${2:-} file absent parent old
+  sudo test -d "$dir/files" # 控えを読めないまま、消し始めないように
   for file in "${FILES[@]}"; do
     if exists "$dir/files$file"; then
       if [ -n "$undo" ] && [ "$file" = "$URL_FILE" ]; then
@@ -307,12 +313,10 @@ restore() {
       sudo mkdir -p "${file%/*}"
       sudo cp -aT "$dir/files$file" "$file.kiosk-new"
       sudo mv -fT "$file.kiosk-new" "$file"
+    else
+      sudo rm -f "$file" "$file.kiosk-new"
     fi
   done
-  absent=$(sudo cat "$dir/absent")
-  while read -r file; do
-    [ -z "$file" ] || sudo rm -f "$file" "$file.kiosk-new"
-  done <<<"$absent"
   # この設定のために作ったフォルダーは、空なら消す
   absent=$(sudo sort -ru "$dir/absent-dirs")
   while read -r parent; do
@@ -413,15 +417,17 @@ def with_ip(url):
     return f"{base}{'&' if '?' in base else '?'}ip={ip}{mark}{fragment}"
 
 
-def wait_for_site(url):
+def wait_for_site():
     """サイトが返事をするまで待つ。時計合わせが済むまでの証明書エラーも、ここで待つ"""
-    if not url.startswith(("http://", "https://")):
-        return
-    parts = urlsplit(url)
-    origin = f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}/"
     deadline = time.monotonic() + NETWORK_WAIT
+    reason = ""
     while time.monotonic() < deadline:
+        url = read_url()  # 待っている間に kiosk-url で変わることがある
+        if not url.startswith(("http://", "https://")):
+            return
         try:
+            parts = urlsplit(url)
+            origin = f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}/"
             urllib.request.urlopen(origin, timeout=5).close()
             return
         except urllib.error.HTTPError:
@@ -443,7 +449,7 @@ def set_volume():
 
 
 def prepare_profile():
-    """v003 までの設定やログイン状態を引き継ぐ (元のものは残す)"""
+    """以前の版で使っていた設定やログイン状態を引き継ぐ (元のものは残す)"""
     if not PROFILE.exists() and OLD_PROFILE.is_dir():
         temp = PROFILE.with_name(PROFILE.name + ".tmp")
         shutil.rmtree(temp, ignore_errors=True)
@@ -634,13 +640,13 @@ def main():
     fcntl.flock(guard, fcntl.LOCK_EX)
 
     threading.Thread(target=set_volume, daemon=True).start()
-    home = read_url()
-    wait_for_site(home)
+    wait_for_site()
     prepare_profile()
 
     pause = 1
     while sway_alive():
         started = time.monotonic()
+        home = read_url()  # kiosk-url で変わっていれば、新しい方を開く
         browser = Browser(with_ip(home))
         try:
             reason = watch(browser, home)
@@ -651,7 +657,10 @@ def main():
         for lock in PROFILE.glob("Singleton*"):
             lock.unlink(missing_ok=True)
         # すぐ落ちるのを繰り返すときは、間をあける
-        pause = 1 if time.monotonic() - started > 60 else min(pause * 2, 30)
+        if time.monotonic() - started > 60 or read_url() != home:
+            pause = 1
+        else:
+            pause = min(pause * 2, 30)
         log(f"{reason}。{pause} 秒後に開き直します")
         time.sleep(pause)
 
@@ -741,6 +750,56 @@ for c in /sys/class/video4linux/video*; do
 done | sort -u | sed 's/^/  /'
 echo "最近の記録:"
 journalctl -b -t kiosk -t kiosk-tv -n 15 --no-pager -o short 2>/dev/null | sed 's/^/  /'
+EOF
+}
+
+# 表示する URL を変えるコマンド
+write_url() {
+  put 755 /usr/local/bin/kiosk-url <<'EOF'
+#!/bin/bash
+# kiosk-url              今の URL を見て、新しい URL を入れる
+# kiosk-url "https://…"  すぐに変える
+
+FILE=/boot/firmware/kiosk_url.txt
+BROWSER='^/usr/lib/chromium/chromium .*--remote-debugging-pipe'
+
+die() { echo "変えませんでした: $*" >&2; exit 1; }
+
+if [ $# -gt 1 ]; then
+  die "URL に空白が入っています。kiosk-url だけを実行して、後から貼り付けてください"
+elif [ $# -eq 1 ]; then
+  url=$1
+else
+  echo "今の URL: $(cat "$FILE" 2>/dev/null)"
+  read -r -p "新しい URL (変えないなら Enter だけ): " url
+fi
+
+# 前後の空白と、一緒に貼り付けた引用符を取る
+url=$(printf '%s' "$url" | sed -E "s/^[[:space:]\"']+//; s/[[:space:]\"']+\$//")
+if [ -z "$url" ]; then
+  echo "変えていません。"
+  exit 0
+fi
+[[ $url != *[[:space:]]* ]] || die "URL に空白が入っています"
+if [[ $url =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(:[0-9]+)?([/?#].*)?$ ]]; then
+  url="https://$url"
+fi
+[[ $url =~ ^(https?://[^/?#]+|file:///.) ]] || die "https:// か http:// で始まる URL を入れてください"
+
+# 途中で電源が切れても空にならないよう、書き終えてから入れ替える
+echo "$url" | sudo tee "$FILE.new" >/dev/null || die "保存できませんでした"
+sudo mv "$FILE.new" "$FILE" || die "保存できませんでした"
+sync
+echo "変えました: $url"
+
+# ブラウザを閉じると、見張りが新しい URL で開き直す
+if sudo pkill -TERM -f -- "$BROWSER"; then
+  echo "画面は数秒で切り替わります。"
+elif pgrep -x sway >/dev/null; then
+  echo "まもなく画面に出ます。"
+else
+  echo "次の起動から表示します。今すぐ表示するには sudo reboot を実行してください。"
+fi
 EOF
 }
 
