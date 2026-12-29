@@ -74,10 +74,12 @@ FAILED="" # 理由を伝えられずに失敗した命令
 CHANGED="" # 控えを取り、設定を変え始めたら 1
 KEEPALIVE=""
 
+# step 名前 [英語の名前]: 最初の起動での導入 (make-sd.sh) は、日本語を出せない文字画面に出すので英語にする
 step() {
   STEP=$((STEP + 1))
-  STEP_NAME=$1
-  printf '\n== [%d/%d] %s\n' "$STEP" "$STEPS" "$1"
+  STEP_NAME=${KIOSK_FIRSTBOOT:+${2:-}}
+  STEP_NAME=${STEP_NAME:-$1}
+  printf '\n== [%d/%d] %s\n' "$STEP" "$STEPS" "$STEP_NAME"
 }
 die() { REASON=$1; exit 1; }
 put() { sudo install -D -m "$1" /dev/stdin "$2"; }   # 標準入力を root 所有のファイルにする
@@ -121,7 +123,7 @@ setup() {
   local rotate=${1:-0} url=${2:-} kernel_rotate model self free
 
   STEPS=6
-  step "確認"
+  step "確認" "Checking"
   case "$rotate" in
     # カーネル (起動中の文字画面) は Sway と回る向きが逆
     0) kernel_rotate="" ;;
@@ -148,7 +150,7 @@ setup() {
     url=${url:-https://example.com}
   fi
 
-  step "必要なパッケージ (数分かかります)"
+  step "必要なパッケージ (数分かかります)" "Installing packages (takes several minutes)"
   # 前に電源が切れるなどして、入れかけのまま残ったものがあれば済ませる
   sudo dpkg --configure -a || echo "注意: 入れかけのパッケージを直せませんでした。このまま続けます。"
   sudo apt-get update -o APT::Update::Error-Mode=any ||
@@ -161,13 +163,13 @@ setup() {
     cec-utils v4l-utils ir-keytable ||
     die "パッケージを入れられませんでした。ネットワークと SD カードの空きを確かめてください"
 
-  step "いまの設定の控え"
+  step "いまの設定の控え" "Backing up settings"
   exists "$BEFORE" || save "$BEFORE"
   save "$RUN"
   CHANGED=1
   echo "$STATE に保存しました"
 
-  step "起動スクリプト"
+  step "起動スクリプト" "Installing the kiosk"
   if [ -n "$url" ]; then
     echo "$url" | sudo tee "$URL_FILE" >/dev/null
   fi
@@ -180,7 +182,7 @@ setup() {
   write_user_files "$rotate"
   [ "$self" = "$SETUP" ] || put 755 "$SETUP" <"$self"
 
-  step "システム設定"
+  step "システム設定" "Changing system settings"
   sudo raspi-config nonint do_boot_behaviour B2 || die "自動ログインを設定できませんでした"
   [ -f "$AUTOLOGIN" ] || die "自動ログインを設定できませんでした"
   write_system_files
@@ -190,7 +192,7 @@ setup() {
   set_cmdline quiet loglevel=0 \
     "video=HDMI-A-1:1920x1080@60$kernel_rotate" "video=HDMI-A-2:1920x1080@60$kernel_rotate"
 
-  step "片付け"
+  step "片付け" "Cleaning up"
   commit
   # 中身は kiosk-setup に入ったので、ダウンロードしたものは消す。git で管理しているものは残す
   if [[ $self != "$SETUP" && ${self##*/} == setup*.sh ]] && ! in_git "${self%/*}"; then
@@ -239,7 +241,7 @@ commit() {
 restart() {
   trap - INT TERM HUP ERR
   trap 'stop_keepalive' EXIT
-  [ -z "${KIOSK_NO_REBOOT:-}" ] || return 0 # 呼び出した側が再起動する (make-sd.sh)
+  [ -z "${KIOSK_FIRSTBOOT:-}" ] || return 0 # 呼び出した側が再起動する (make-sd.sh)
   echo "5秒後に再起動します (やめるときは Ctrl+C。設定は次の起動から効きます)"
   sleep 5
   sudo reboot

@@ -7,13 +7,14 @@
 #
 #      curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi/main/make-sd.sh | bash
 #
+# microSD に書くのは、答えた内容と、ラズパイの最初の起動で最新の setup.sh を取ってきて実行する
+# 指示だけ。何を入れてどう設定するかは、すべて setup.sh にある。
 # 答えた内容はこの Mac に覚えるので、次からは Enter を押すだけでよい。
 # macOS に入っている古い bash (3.2) でも動くように書く。
 
 set -eu
 umask 077
 
-BASE=${KIOSK_BASE:-https://raw.githubusercontent.com/yjmtmtk/raspi/main}
 SAVED=${XDG_CONFIG_HOME:-$HOME/.config}/raspi-kiosk/settings
 MARK="# raspi-kiosk make-sd.sh"
 
@@ -35,7 +36,7 @@ quote() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
 
 main() {
   URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY=JP NAME=kiosk
-  local card custom="" key="" pub again tmp setup zone user
+  local card custom="" key="" pub again tmp zone user
 
   tmp=$(mktemp -d)
   # shellcheck disable=SC2064
@@ -64,15 +65,6 @@ main() {
   check
   save
 
-  # このファイルの隣に setup.sh があればそれを、なければ最新のものを使う
-  setup=""
-  [ ! -f "${BASH_SOURCE[0]:-}" ] || setup=$(dirname "${BASH_SOURCE[0]}")/setup.sh
-  if [ ! -f "$setup" ]; then
-    setup=$tmp/setup.sh
-    curl -fsSL -o "$setup" "$BASE/setup.sh" || die "setup.sh をダウンロードできません。ネットワークを確かめてください"
-  fi
-  tail -n 1 "$setup" | grep -q '^main "\$@"$' || die "setup.sh が最後まで届いていません。もう一度実行してください"
-
   if [ -z "$custom" ]; then
     find_key
     zone=$(readlink /etc/localtime 2>/dev/null | sed -n 's#.*/zoneinfo/##p')
@@ -87,7 +79,7 @@ main() {
   echo
   echo "microSD に書いています..."
   mkdir -p "$card/kiosk-setup"
-  put "$setup" "$card/kiosk-setup/setup.sh"
+  rm -f "$card/kiosk-setup/setup.sh" # 以前の make-sd.sh が書いたもの
   put "$tmp/firstboot.sh" "$card/kiosk-setup/firstboot.sh"
   put "$tmp/settings" "$card/kiosk-setup/settings"
   rm -f "$card/kiosk-log.txt"
@@ -272,8 +264,9 @@ EOF
 write_firstboot() {
   cat <<'EOF'
 #!/bin/bash
-# Installs the kiosk on first boot and shows the progress on the TV.
+# Downloads the latest setup.sh on first boot, runs it, and shows the progress on the TV.
 
+SETUP=https://raw.githubusercontent.com/yjmtmtk/raspi/main/setup.sh
 DIR=/boot/firmware/kiosk-setup
 LOG=/boot/firmware/kiosk-log.txt
 UNIT=/etc/systemd/system/kiosk-firstboot.service
@@ -299,9 +292,6 @@ UNIT
   systemctl start --no-block kiosk-firstboot.service
   exit
 fi
-
-STEPS=("Checking" "Installing packages (takes several minutes)" "Backing up settings"
-  "Installing the kiosk" "Changing system settings" "Cleaning up")
 
 log() { echo "$(date '+%F %T') $*" >>"$LOG"; }
 
@@ -338,22 +328,21 @@ wait_network() {
 }
 
 install() {
-  local home line n rc
+  local home line rc
   home=$(getent passwd "$user" | cut -d: -f6)
-  command install -m 644 -o "$user" "$DIR/setup.sh" "$home/setup.sh" || return 1
   # Only during the setup: setup.sh cannot ask for a password here
   (umask 227 && echo "$user ALL=(ALL) NOPASSWD:ALL" >$SUDOERS)
   : >/run/kiosk-setup.out
+  # setup.sh prints "== [step/steps] name"
   while IFS= read -r line; do
     printf '%s\n' "$line" >>/run/kiosk-setup.out
-    if [[ $line =~ ^==\ \[([0-9]+)/([0-9]+)\] ]]; then
-      n=${BASH_REMATCH[1]}
-      screen "[2/3] Installing: step $n of ${BASH_REMATCH[2]}" "" "${STEPS[n - 1]}" "" "Please do not turn off the power."
+    if [[ $line =~ ^==\ \[([0-9]+)/([0-9]+)\]\ (.*) ]]; then
+      screen "[2/3] Installing: step ${BASH_REMATCH[1]} of ${BASH_REMATCH[2]}" "" "${BASH_REMATCH[3]}" "" "Please do not turn off the power."
     elif [[ $line =~ ^(Get:|Unpacking|Setting\ up) ]]; then
       printf '\r\033[K  %s' "${line:0:70}"
     fi
-  done < <(runuser -u "$user" -- env HOME="$home" USER="$user" LOGNAME="$user" KIOSK_NO_REBOOT=1 \
-    bash -c 'cd && bash setup.sh "$@" </dev/null 2>&1; echo "exit=$?"' _ "$rotate" "$url")
+  done < <(runuser -u "$user" -- env HOME="$home" USER="$user" LOGNAME="$user" KIOSK_FIRSTBOOT=1 \
+    bash -c 'exec 2>&1 </dev/null; cd && curl -fsSLO "$1" && bash setup.sh "${@:2}"; echo "exit=$?"' _ "$SETUP" "$rotate" "$url")
   rm -f $SUDOERS
   rc=$(sed -n 's/^exit=//p' /run/kiosk-setup.out | tail -n 1)
   log "setup.sh: exit ${rc:-?}"
