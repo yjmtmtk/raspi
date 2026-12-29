@@ -6,22 +6,100 @@
 #   bash v004.sh 90       縦画面 (180 / 270 も可)
 #   bash v004.sh 90 https://example.com/   URL も一緒に指定
 #
-# 何度実行してもよい。向きを変えるときは、角度を変えてもう一度実行する。
-# v001〜v003 を入れた端末にも、そのまま上から入れられる。
+# 入れた後は、同じことを kiosk-setup でできる。
+#
+#   kiosk-setup 90        向きを変える
+#   kiosk-setup undo      v004 を入れる前の状態に戻す
+#
+# 何度実行してもよい。v001〜v003 を入れた端末にも、そのまま上から入れられる。
+# 途中で失敗したら、変えた設定は自動で元に戻る。
 
-set -euo pipefail
+set -Eeuo pipefail
 
 URL_FILE=/boot/firmware/kiosk_url.txt
 CMDLINE=/boot/firmware/cmdline.txt
+AUTOLOGIN=/etc/systemd/system/getty@tty1.service.d/autologin.conf
+SETUP=/usr/local/bin/kiosk-setup
 
-step() { printf '\n== %s\n' "$*"; }
-die() { printf '\nエラー: %s\n' "$*" >&2; exit 1; }
+STATE=/var/lib/kiosk
+BEFORE=$STATE/before # v004 を入れる前の控え。最初の 1 回だけ取り、undo で使う
+RUN=$STATE/run       # 今回の実行の前の控え。成功したら消す。残っていれば、途中で止まったしるし
+
+# この設定が作るか書き換えるファイルの全部。控えを取るのも戻すのも、この一覧で行う
+FILES=(
+  "$URL_FILE"
+  "$CMDLINE"
+  "$AUTOLOGIN"
+  /etc/systemd/system/default.target
+  /etc/systemd/system/kiosk-tv.service
+  /etc/systemd/system/multi-user.target.wants/kiosk-tv.service
+  /etc/sysctl.d/99-webrtc-tuning.conf
+  /etc/NetworkManager/conf.d/50-kiosk-wifi.conf
+  /etc/systemd/logind.conf.d/50-kiosk.conf
+  /etc/udev/rules.d/99-disable-remote-power.rules
+  /usr/local/bin/kiosk
+  /usr/local/bin/kiosk-tv
+  /usr/local/bin/kiosk-status
+  "$SETUP"
+  "$HOME/.config/sway/config"
+  "$HOME/.config/wireplumber/wireplumber.conf.d/50-kiosk.conf"
+  "$HOME/.bash_profile"
+)
+
+STEP=0
+STEPS=6
+STEP_NAME="準備"
+REASON="" # die で伝えた理由
+FAILED="" # 理由を伝えられずに失敗した命令
+CHANGED="" # 控えを取り、設定を変え始めたら 1
+KEEPALIVE=""
+
+step() {
+  STEP=$((STEP + 1))
+  STEP_NAME=$1
+  printf '\n== [%d/%d] %s\n' "$STEP" "$STEPS" "$1"
+}
+die() { REASON=$1; exit 1; }
 put() { sudo install -D -m "$1" /dev/stdin "$2"; }   # 標準入力を root 所有のファイルにする
+exists() { sudo test -e "$1" || sudo test -L "$1"; }
 
 # 途中までしかダウンロードできなかったときに半端に動かないよう、全体を関数に入れる
 main() {
-  local rotate=${1:-0} url=${2:-} kernel_rotate model
+  trap 'FAILED="$LINENO 行目: $BASH_COMMAND"' ERR
+  trap 'die "中断されました"' INT TERM HUP
+  trap 'finish $?' EXIT
 
+  [ "$(id -u)" -ne 0 ] || die "sudo を付けずに、ふだんのユーザーで実行してください"
+  [ -f "$CMDLINE" ] || die "$CMDLINE がありません。Raspberry Pi OS (Trixie) で実行してください"
+  sudo true || die "sudo を使えるユーザーで実行してください"
+  # 時間がかかっても、途中でパスワードを聞き直されないようにする
+  while sleep 60 && kill -0 $$; do sudo -n true; done >/dev/null 2>&1 &
+  KEEPALIVE=$!
+
+  local owner
+  owner=$(sudo cat "$BEFORE/home" 2>/dev/null || true)
+  [ -z "$owner" ] || [ "$owner" = "$HOME" ] || die "前回と同じユーザー (ホームが $owner) で実行してください"
+
+  if exists "$RUN"; then
+    CHANGED=1
+    echo "前回が途中で止まっていたので、その前の状態に戻してから始めます"
+    restore "$RUN"
+    sudo rm -rf "$RUN"
+    CHANGED=""
+  fi
+
+  if [ "${1:-}" = undo ]; then
+    undo
+  else
+    setup "$@"
+  fi
+}
+
+setup() {
+  local rotate=${1:-0} url=${2:-} kernel_rotate model self free
+
+  STEPS=6
+  step "確認"
   case "$rotate" in
     # カーネル (起動中の文字画面) は Sway と回る向きが逆
     0) kernel_rotate="" ;;
@@ -30,8 +108,8 @@ main() {
     270) kernel_rotate=",rotate=90" ;;
     *) die "向きは 0 / 90 / 180 / 270 のどれかです: $rotate" ;;
   esac
-  [ "$(id -u)" -ne 0 ] || die "sudo を付けずに、ふだんのユーザーで実行してください"
-  [ -f "$CMDLINE" ] || die "$CMDLINE がありません。Raspberry Pi OS (Trixie) で実行してください"
+  self=$(realpath -- "${BASH_SOURCE[0]:-}" 2>/dev/null || true)
+  [ -f "$self" ] || die "ファイルに保存してから、bash v004.sh のように実行してください"
 
   model=$(tr -d '\0' 2>/dev/null </proc/device-tree/model || true)
   echo "機種: ${model:-不明} / 向き: $rotate"
@@ -39,47 +117,211 @@ main() {
     *"Pi 4"* | *"Compute Module 4"* | *"Pi 5"* | *"Compute Module 5"*) ;;
     *) echo "注意: Pi 4 / Pi 5 以外は想定していません。このまま続けます。" ;;
   esac
+  free=$(df --output=avail -m / | tail -n1 | tr -d ' ')
+  [ -x /usr/bin/chromium ] || [ "$free" -ge 1500 ] ||
+    die "SD カードの空きが足りません (残り ${free}MB)。1500MB 以上あけてください"
 
-  step "表示する URL"
   if [ -z "$url" ] && [ ! -s "$URL_FILE" ]; then
     read -r -p "表示するURLを入力してください: " url </dev/tty || true
     url=${url:-https://example.com}
   fi
-  if [ -n "$url" ]; then
-    echo "$url" | sudo tee "$URL_FILE" >/dev/null
-  fi
-  echo "$URL_FILE に保存してあります"
 
-  step "必要なパッケージ"
-  sudo apt-get update || die "パッケージ一覧を取得できません。ネットワークを確かめて、もう一度実行してください"
+  step "必要なパッケージ (数分かかります)"
+  # 前に電源が切れるなどして、入れかけのまま残ったものがあれば済ませる
+  sudo dpkg --configure -a || die "入れかけのパッケージを直せませんでした"
+  sudo apt-get update -o APT::Update::Error-Mode=any ||
+    echo "注意: パッケージ一覧の一部を取得できませんでした。手元の一覧で続けます。"
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    -o DPkg::Lock::Timeout=300 -o APT::Keep-Downloaded-Packages=false \
     sway chromium python3 \
     pipewire pipewire-pulse wireplumber rtkit \
     libgl1-mesa-dri libegl1 \
     fonts-ipafont-gothic fonts-ipafont-mincho \
     cec-utils v4l-utils ir-keytable ||
-    die "パッケージを入れられませんでした。もう一度実行してください"
+    die "パッケージを入れられませんでした。ネットワークと SD カードの空きを確かめてください"
 
-  step "自動ログイン"
-  sudo raspi-config nonint do_boot_behaviour B2 || die "自動ログインを設定できませんでした"
+  step "いまの設定の控え"
+  exists "$BEFORE" || save "$BEFORE"
+  save "$RUN"
+  CHANGED=1
+  echo "$STATE に保存しました"
 
   step "起動スクリプト"
+  if [ -n "$url" ]; then
+    echo "$url" | sudo tee "$URL_FILE" >/dev/null
+  fi
   write_kiosk
   write_tv
   write_status
   write_user_files "$rotate"
+  [ "$self" = "$SETUP" ] || put 755 "$SETUP" <"$self"
 
   step "システム設定"
+  sudo raspi-config nonint do_boot_behaviour B2 || die "自動ログインを設定できませんでした"
+  [ -f "$AUTOLOGIN" ] || die "自動ログインを設定できませんでした"
   write_system_files
   sudo systemctl daemon-reload
   sudo systemctl enable kiosk-tv.service
+  # Pi 4 と Pi 5 は HDMI の口が 2 つある。どちらに挿しても同じにする
+  set_cmdline quiet loglevel=0 consoleblank=0 \
+    "video=HDMI-A-1:1920x1080@60$kernel_rotate" "video=HDMI-A-2:1920x1080@60$kernel_rotate"
 
-  step "起動オプション"
-  set_cmdline "$kernel_rotate"
+  step "片付け"
+  commit
+  # 中身は kiosk-setup に入ったので、ダウンロードしたものは消す。git で管理しているものは残す
+  if [[ $self != "$SETUP" && ${self##*/} == v004*.sh ]] && ! in_git "${self%/*}"; then
+    rm -f -- "$self" && echo "$self を消しました (次からは kiosk-setup で実行できます)"
+  fi
 
-  step "完了しました。5秒後に再起動します (やめるときは Ctrl+C)"
+  echo
+  echo "できました。向きを変えるときは kiosk-setup 90、入れる前に戻すときは kiosk-setup undo です。"
+  restart
+}
+
+undo() {
+  STEPS=3
+  exists "$BEFORE" || die "控えがないので戻せません (v004 がまだ入っていないか、すでに戻してあります)"
+
+  step "いまの設定の控え"
+  save "$RUN"
+  CHANGED=1
+
+  step "v004 を入れる前の状態に戻す"
+  restore "$BEFORE" undo
+  echo "戻しました"
+
+  step "片付け"
+  commit
+  sudo rm -rf "$STATE"
+
+  echo
+  echo "入れたパッケージは、ほかで使っているかもしれないので残しています。"
+  if [ -d ~/.config/kiosk-chromium ]; then
+    echo "v004 の間のログイン状態などは ~/.config/kiosk-chromium に残っています。不要なら消してください。"
+  fi
+  restart
+}
+
+# ここまで来たら成功。以後は、中断されても元に戻さない
+commit() {
+  sync
+  sudo rm -rf "$RUN.done"
+  sudo mv "$RUN" "$RUN.done"
+  CHANGED=""
+  sudo rm -rf "$RUN.done"
+  sync
+}
+
+restart() {
+  trap - INT TERM HUP ERR
+  trap 'stop_keepalive' EXIT
+  echo "5秒後に再起動します (やめるときは Ctrl+C。設定は次の起動から効きます)"
   sleep 5
   sudo reboot
+}
+
+in_git() {
+  local dir=$1
+  while [ -n "$dir" ]; do
+    [ ! -e "$dir/.git" ] || return 0
+    dir=${dir%/*}
+  done
+  return 1
+}
+
+stop_keepalive() { [ -z "$KEEPALIVE" ] || kill "$KEEPALIVE" 2>/dev/null || true; }
+
+# 終わるときに必ず通る。失敗なら、場所と理由を伝えて元に戻す
+finish() {
+  local code=$1 code_restore
+  trap - ERR EXIT
+  trap '' INT TERM HUP # 戻している途中で止められないようにする
+  set +e
+  stop_keepalive
+  [ "$code" -ne 0 ] || return 0
+
+  {
+    echo
+    echo "== 失敗しました: [$STEP/$STEPS] $STEP_NAME"
+    echo "理由: ${REASON:-命令が失敗しました ($FAILED)}"
+    if [ -n "$CHANGED" ]; then
+      # if の条件の中では set -e が効かないので、結果を受け取ってから分ける
+      (set -e; restore "$RUN")
+      code_restore=$?
+      if [ "$code_restore" -eq 0 ]; then
+        sudo rm -rf "$RUN"
+        echo "変えた設定は、実行する前の状態に戻しました。入れたパッケージは残しています。"
+      else
+        echo "設定を元に戻せませんでした。再起動せずに、もう一度実行してください。続きから戻します。"
+      fi
+    else
+      echo "設定は変えていません。"
+    fi
+    echo "直してから、同じコマンドをもう一度実行してください。繰り返すときは、この表示をそのまま控えてください。"
+  } >&2
+  exit "$code"
+}
+
+# FILES のいまの状態を控える。書き終えてから名前を付けるので、半端な控えは残らない
+save() {
+  local dir=$1 file parent
+  sudo rm -rf "$dir.new"
+  sudo install -d -m 700 "$STATE" # 控えには URL が入るので、ほかのユーザーに見せない
+  sudo mkdir -p "$dir.new/files"
+  echo "$HOME" | sudo tee "$dir.new/home" >/dev/null
+  sudo touch "$dir.new/absent" "$dir.new/absent-dirs"
+  for file in "${FILES[@]}"; do
+    if exists "$file"; then
+      sudo mkdir -p "$dir.new/files${file%/*}"
+      sudo cp -a "$file" "$dir.new/files$file"
+    else
+      echo "$file" | sudo tee -a "$dir.new/absent" >/dev/null
+      parent=${file%/*}
+      while ! exists "$parent"; do
+        echo "$parent" | sudo tee -a "$dir.new/absent-dirs" >/dev/null
+        parent=${parent%/*}
+      done
+    fi
+  done
+  sync
+  sudo mv -T "$dir.new" "$dir"
+  sync
+}
+
+# 控えのとおりに戻す。1 つずつ入れ替えるので、途中で止まってもやり直せる
+restore() {
+  local dir=$1 undo=${2:-} file absent parent old
+  for file in "${FILES[@]}"; do
+    if exists "$dir/files$file"; then
+      if [ -n "$undo" ] && [ "$file" = "$URL_FILE" ]; then
+        continue # 後から変えた URL を、古いものに戻さない
+      fi
+      if [ -n "$undo" ] && [ "$file" = "$CMDLINE" ]; then
+        # 丸ごと戻すと、後で変わったディスクの指定まで戻って起動できなくなりうる。自分の分だけ戻す
+        old=$(sudo head -n1 "$dir/files$file")
+        read -ra old <<<"$old"
+        mapfile -t old < <(printf '%s\n' "${old[@]}" | grep -E "$OURS" || true)
+        set_cmdline "${old[@]}"
+        continue
+      fi
+      sudo mkdir -p "${file%/*}"
+      sudo cp -aT "$dir/files$file" "$file.kiosk-new"
+      sudo mv -fT "$file.kiosk-new" "$file"
+    fi
+  done
+  absent=$(sudo cat "$dir/absent")
+  while read -r file; do
+    [ -z "$file" ] || sudo rm -f "$file" "$file.kiosk-new"
+  done <<<"$absent"
+  # この設定のために作ったフォルダーは、空なら消す
+  absent=$(sudo sort -ru "$dir/absent-dirs")
+  while read -r parent; do
+    if [ -n "$parent" ] && [ -d "$parent" ]; then
+      sudo rmdir --ignore-fail-on-non-empty "$parent"
+    fi
+  done <<<"$absent"
+  sudo systemctl daemon-reload
+  sync
 }
 
 # ブラウザの起動と見張り
@@ -526,11 +768,6 @@ wireplumber.settings = {
 }
 EOF
 
-  # 自分で書いた .bash_profile があれば残す
-  if [ -f ~/.bash_profile ] && ! grep -q 'maintenance mode' ~/.bash_profile; then
-    cp ~/.bash_profile ~/.bash_profile.before-kiosk
-    echo "元の .bash_profile は ~/.bash_profile.before-kiosk に残しました"
-  fi
   cat >~/.bash_profile <<'EOF'
 [ -f ~/.profile ] && . ~/.profile
 
@@ -584,26 +821,23 @@ ACTION=="add", SUBSYSTEM=="input", ATTRS{idVendor}=="1915", ATTRS{idProduct}=="1
 EOF
 }
 
-# cmdline.txt は 1 行だけのファイル。自分が足した分を取り除いてから足し直す
+# cmdline.txt のうち、この設定が扱う単語
+OURS='^(video=HDMI-A-[12]:.*|quiet|loglevel=.*|consoleblank=.*)$'
+
+# cmdline.txt は 1 行だけのファイル。自分が扱う単語を取り除いてから、引数の単語を足す
 set_cmdline() {
-  local line word kept=()
+  local line word words kept=()
   line=$(head -n1 "$CMDLINE")
-  [[ $line == *root=* ]] || die "$CMDLINE の中身が想定と違うので、変えずに止めました"
+  [[ $line == *root=* ]] || die "$CMDLINE の中身が想定と違います"
   read -ra words <<<"$line"
   for word in "${words[@]}"; do
-    case "$word" in
-      video=HDMI-A-[12]:* | quiet | loglevel=* | consoleblank=*) ;;
-      *) kept+=("$word") ;;
-    esac
+    [[ $word =~ $OURS ]] || kept+=("$word")
   done
-  # Pi 4 と Pi 5 は HDMI の口が 2 つある。どちらに挿しても同じにする
-  kept+=(quiet loglevel=0 consoleblank=0)
-  kept+=("video=HDMI-A-1:1920x1080@60$1" "video=HDMI-A-2:1920x1080@60$1")
-  [ -f "$CMDLINE.before-kiosk" ] || sudo cp "$CMDLINE" "$CMDLINE.before-kiosk"
+  kept+=("$@")
   # 途中で電源が切れても起動できなくならないよう、書き終えてから入れ替える
-  echo "${kept[*]}" | sudo tee "$CMDLINE.new" >/dev/null
+  echo "${kept[*]}" | sudo tee "$CMDLINE.kiosk-new" >/dev/null
   sync
-  sudo mv "$CMDLINE.new" "$CMDLINE"
+  sudo mv "$CMDLINE.kiosk-new" "$CMDLINE"
   sync
 }
 
