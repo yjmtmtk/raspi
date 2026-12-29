@@ -6,19 +6,17 @@
 #   curl -L https://pi.yjm.app | bash -s 90       縦画面 (上下が逆になるときは 270)
 #   curl -L https://pi.yjm.app | bash -s undo     入れる前の状態に戻す
 #
-# GitHub から新しい版のスクリプトを取り、ファイルにしてから実行する。
+# GitHub から最新の setup.sh を取り、ファイルにしてから実行する。
 
 # 途中までしか届かなかったときに半端に動かないよう、全体を関数に入れる
 main() {
   set -euo pipefail
-  local base=${KIOSK_BASE:-https://raw.githubusercontent.com/yjmtmtk/raspi/main} name file
+  local base=${KIOSK_BASE:-https://raw.githubusercontent.com/yjmtmtk/raspi/main} file
 
-  name=$(get "$base/pi/latest") || fail
-  [[ $name =~ ^v[0-9]+\.sh$ ]] || fail
   dir=$(mktemp -d) # 終わるときの片付けでも使うので local にしない
   trap 'rm -rf -- "$dir"' EXIT
-  file=$dir/$name
-  get "$base/$name" >"$file" || fail
+  file=$dir/setup.sh
+  get "$base/setup.sh" >"$file" || fail
   { head -n1 "$file" | grep -q '^#!/bin/bash' && bash -n "$file"; } || fail
 
   # 標準入力はこのスクリプト自身が流れてくる管なので、キーボードにつなぎ直す
