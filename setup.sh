@@ -29,15 +29,13 @@ STATE=/var/lib/kiosk
 BEFORE=$STATE/before # キオスクにする前の控え。最初の 1 回だけ取り、undo で使う
 RUN=$STATE/run       # 今回の実行の前の控え。成功したら消す。残っていれば、途中で止まったしるし
 
-# キオスクでは使わないので、起動しないようにするもの。Bluetooth、SSH、kiosk.local のような名前は残す
-UNUSED=(
-  systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service # NetworkManager を使う
-  NetworkManager-wait-online.service                # ネットワークは kiosk が待つ
-  rpi-usb-gadget-ics.service                        # USB ケーブルでパソコンにつなぐ
-  udisks2.service                                   # USB メモリーを開く
-  e2scrub_all.timer e2scrub_reap.service            # LVM のディスクの検査
-  man-db.timer apt-listchanges.timer                # 説明書の索引、更新のお知らせ
-  apt-daily.timer apt-daily-upgrade.timer           # パッケージの一覧の取得 (自動更新を入れた端末では残す)
+# 以前の版が、起動を早くするために止めていたもの。残っていれば、OS の標準の状態に戻す
+STOPPED=(
+  /etc/cloud/cloud-init.disabled
+  /etc/systemd/system/{systemd-networkd.service,systemd-networkd.socket,systemd-networkd-wait-online.service}
+  /etc/systemd/system/{NetworkManager-wait-online.service,rpi-usb-gadget-ics.service,udisks2.service}
+  /etc/systemd/system/{e2scrub_all.timer,e2scrub_reap.service,man-db.timer,apt-listchanges.timer}
+  /etc/systemd/system/{apt-daily.timer,apt-daily-upgrade.timer}
 )
 
 # この設定が作るか書き換えるファイルの全部。控えを取るのも戻すのも、この一覧で行う
@@ -49,8 +47,7 @@ FILES=(
   /etc/systemd/system/kiosk-tv.service
   /etc/systemd/system/multi-user.target.wants/kiosk-tv.service
   /etc/sysctl.d/99-webrtc-tuning.conf
-  /etc/cloud/cloud-init.disabled
-  "${UNUSED[@]/#//etc/systemd/system/}"
+  "${STOPPED[@]}"
   /etc/NetworkManager/conf.d/50-kiosk-wifi.conf
   /etc/systemd/logind.conf.d/50-kiosk.conf
   /etc/udev/rules.d/99-disable-remote-power.rules
@@ -961,12 +958,11 @@ write_system_files() {
   # 以前はここで UDP の受け皿を広げていた。標準の大きさで足りるので、残っていれば消す
   sudo rm -f /etc/sysctl.d/99-webrtc-tuning.conf
 
-  # 最初の設定を済ませるためのもので、2 回目からの起動を遅くするだけ
-  [ ! -d /etc/cloud ] || put 644 /etc/cloud/cloud-init.disabled </dev/null
-  local unit
-  for unit in "${UNUSED[@]}"; do
-    [[ $unit != apt-daily* ]] || [ ! -e /usr/bin/unattended-upgrade ] || continue
-    exists "/etc/systemd/system/$unit" || sudo ln -s /dev/null "/etc/systemd/system/$unit" # systemctl mask と同じ
+  # キオスクにする前から止めてあったものは、そのままにする
+  local file
+  for file in "${STOPPED[@]}"; do
+    # 中身があれば、この設定が置いたものではない
+    exists "$BEFORE/files$file" || sudo test -s "$file" || sudo rm -f "$file"
   done
 
   # Wi-Fi の省電力は、通信の遅れと途切れのもとになる
