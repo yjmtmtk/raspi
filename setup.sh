@@ -29,6 +29,17 @@ STATE=/var/lib/kiosk
 BEFORE=$STATE/before # キオスクにする前の控え。最初の 1 回だけ取り、undo で使う
 RUN=$STATE/run       # 今回の実行の前の控え。成功したら消す。残っていれば、途中で止まったしるし
 
+# キオスクでは使わないので、起動しないようにするもの。Bluetooth、SSH、kiosk.local のような名前は残す
+UNUSED=(
+  systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service # NetworkManager を使う
+  NetworkManager-wait-online.service                # ネットワークは kiosk が待つ
+  rpi-usb-gadget-ics.service                        # USB ケーブルでパソコンにつなぐ
+  udisks2.service                                   # USB メモリーを開く
+  e2scrub_all.timer e2scrub_reap.service            # LVM のディスクの検査
+  man-db.timer apt-listchanges.timer                # 説明書の索引、更新のお知らせ
+  apt-daily.timer apt-daily-upgrade.timer           # パッケージの一覧の取得 (自動更新を入れた端末では残す)
+)
+
 # この設定が作るか書き換えるファイルの全部。控えを取るのも戻すのも、この一覧で行う
 FILES=(
   "$URL_FILE"
@@ -38,12 +49,16 @@ FILES=(
   /etc/systemd/system/kiosk-tv.service
   /etc/systemd/system/multi-user.target.wants/kiosk-tv.service
   /etc/sysctl.d/99-webrtc-tuning.conf
+  /etc/cloud/cloud-init.disabled
+  "${UNUSED[@]/#//etc/systemd/system/}"
   /etc/NetworkManager/conf.d/50-kiosk-wifi.conf
   /etc/systemd/logind.conf.d/50-kiosk.conf
   /etc/udev/rules.d/99-disable-remote-power.rules
   /usr/local/bin/kiosk
   /usr/local/bin/kiosk-tv
   /usr/local/bin/kiosk-status
+  /usr/local/bin/kiosk-power
+  /usr/local/bin/kiosk-maintenance
   /usr/local/bin/kiosk-url
   "$SETUP"
   "$HOME/.config/sway/config"
@@ -76,9 +91,11 @@ main() {
 
   [ "$(id -u)" -ne 0 ] || die "sudo を付けずに、ふだんのユーザーで実行してください"
   [ -f "$CMDLINE" ] || die "$CMDLINE がありません。Raspberry Pi OS (Trixie) で実行してください"
+  exec 8<"${CMDLINE%/*}"
+  flock -n 8 || die "別の kiosk-setup が動いています。終わるのを待ってから実行してください"
   sudo true || die "sudo を使えるユーザーで実行してください"
   # 時間がかかっても、途中でパスワードを聞き直されないようにする
-  while sleep 60 && kill -0 $$; do sudo -n true; done >/dev/null 2>&1 &
+  while sleep 60 && kill -0 $$; do sudo -n true; done >/dev/null 2>&1 8<&- &
   KEEPALIVE=$!
 
   local owner
@@ -138,9 +155,8 @@ setup() {
     echo "注意: パッケージ一覧の一部を取得できませんでした。手元の一覧で続けます。"
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     -o DPkg::Lock::Timeout=300 -o APT::Keep-Downloaded-Packages=false \
-    sway chromium python3 \
+    sway chromium python3 fuzzel \
     pipewire pipewire-pulse wireplumber rtkit \
-    libgl1-mesa-dri libegl1 \
     fonts-ipafont-gothic fonts-ipafont-mincho \
     cec-utils v4l-utils ir-keytable ||
     die "パッケージを入れられませんでした。ネットワークと SD カードの空きを確かめてください"
@@ -158,6 +174,8 @@ setup() {
   write_kiosk
   write_tv
   write_status
+  write_power
+  write_maintenance
   write_url
   write_user_files "$rotate"
   [ "$self" = "$SETUP" ] || put 755 "$SETUP" <"$self"
@@ -169,7 +187,7 @@ setup() {
   sudo systemctl daemon-reload
   sudo systemctl enable kiosk-tv.service
   # Pi 4 と Pi 5 は HDMI の口が 2 つある。どちらに挿しても同じにする
-  set_cmdline quiet loglevel=0 consoleblank=0 \
+  set_cmdline quiet loglevel=0 \
     "video=HDMI-A-1:1920x1080@60$kernel_rotate" "video=HDMI-A-2:1920x1080@60$kernel_rotate"
 
   step "片付け"
@@ -221,6 +239,7 @@ commit() {
 restart() {
   trap - INT TERM HUP ERR
   trap 'stop_keepalive' EXIT
+  [ -z "${KIOSK_NO_REBOOT:-}" ] || return 0 # 呼び出した側が再起動する (make-sd.sh)
   echo "5秒後に再起動します (やめるときは Ctrl+C。設定は次の起動から効きます)"
   sleep 5
   sudo reboot
@@ -364,19 +383,15 @@ MAX_MISSES = 4  # 続けてこの回数返事がなければ、固まったと�
 
 FLAGS = [
     "--ozone-platform=wayland",
-    "--disable-features=WebRTCPipeWireCapturer,WebRtcPipeWireCamera,Translate",
+    "--disable-features=Translate",  # 端末の言語と違うページで出る、翻訳の案内を止める
     "--kiosk",
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--hide-crash-restore-bubble",
     "--noerrdialogs",
     "--password-store=basic",
     "--autoplay-policy=no-user-gesture-required",
     "--use-fake-ui-for-media-stream",
+    # タッチ画面で、誤って拡大したり前のページに戻ったりしないように
     "--disable-pinch",
     "--overscroll-history-navigation=0",
-    "--enable-gpu",
-    "--enable-zero-copy",
     # 見張りのために「自動操作中」とみなされ、表示が変わるサイトがあるのを防ぐ
     "--disable-blink-features=AutomationControlled",
 ]
@@ -760,6 +775,86 @@ journalctl -b -t kiosk -t kiosk-tv -n 15 --no-pager -o short 2>/dev/null | sed '
 EOF
 }
 
+# 電源ボタンを押したときの確認。ページが固まっていても使えるよう、ブラウザとは別に出す
+write_power() {
+  put 755 /usr/local/bin/kiosk-power <<'EOF'
+#!/bin/bash
+# 上下左右と決定で選び、戻るでやめる。30 秒そのままなら、やめたことにする
+
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/kiosk-power.lock"
+flock -n 9 || exit 0 # もう出ている
+export LC_ALL=C.UTF-8 # 日本語の設定がない端末でも、文字を出せるように
+
+keys='[key-bindings]
+cancel=Escape XF86Back
+execute=Return KP_Enter
+prev=Up Left
+next=Down Right
+cursor-left=none
+cursor-right=none'
+
+answer=$(printf '%s\n' やめる 電源を切る | timeout 30 fuzzel --dmenu --config=<(echo "$keys") \
+  --prompt='電源を切りますか？' --lines=2 --width=18 --layer=overlay \
+  --font='sans-serif:size=36' --line-height=80 --horizontal-pad=60 --vertical-pad=40 --inner-pad=24 \
+  --background-color=1c1c1eff --text-color=d0d0d0ff --prompt-color=ffffffff --input-color=ffffffff \
+  --selection-color=ffffffff --selection-text-color=000000ff --border-color=ffffffff --border-width=3 --border-radius=24)
+
+[ "$answer" = 電源を切る ] || exit 0
+systemctl poweroff || sudo -n systemctl poweroff
+EOF
+}
+
+# 起動中の Esc の長押しで、キオスクをやめて文字の画面にする
+write_maintenance() {
+  put 755 /usr/local/bin/kiosk-maintenance <<'EOF'
+#!/usr/bin/python3 -I
+"""起動してから 20 秒の間に Esc が 1 秒押され続けたら、Sway を終わらせる"""
+
+import fcntl
+import glob
+import os
+import subprocess
+import time
+from pathlib import Path
+
+WATCH = 20  # 見張る長さ (秒)
+HOLD = 1  # 押し続ける長さ (秒)
+EVIOCGKEY = 0x80604518  # いま押されているキーの一覧 (96 バイト) を読む
+KEY_ESC = 1
+
+opened = {}
+
+
+def esc_is_down():
+    for path in glob.glob("/dev/input/event*"):  # 後から認識されるキーボードもある
+        try:
+            if path not in opened:
+                opened[path] = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+            keys = fcntl.ioctl(opened[path], EVIOCGKEY, bytes(96))
+            if keys[KEY_ESC // 8] >> KEY_ESC % 8 & 1:
+                return True
+        except OSError:
+            opened.pop(path, None)
+    return False
+
+
+end = time.monotonic() + WATCH
+since = None
+while (now := time.monotonic()) < end or since is not None:
+    if not esc_is_down():
+        since = None
+    elif since is None:
+        since = now
+    elif now - since >= HOLD:
+        Path(os.environ["XDG_RUNTIME_DIR"], "kiosk-maintenance").touch()
+        for _ in range(20):  # ちょうど起動するところだったときのために、少しの間くり返す
+            subprocess.run(["pkill", "-x", "-u", str(os.getuid()), "sway"])
+            time.sleep(0.1)
+        break
+    time.sleep(0.05)
+EOF
+}
+
 # 表示する URL を変えるコマンド
 write_url() {
   put 755 /usr/local/bin/kiosk-url <<'EOF'
@@ -818,11 +913,12 @@ write_user_files() {
 
   # 音量キーには何も割り当てない。開いているページがリモコンのボタンとして使えるように
   cat >~/.config/sway/config <<EOF
-xwayland disable
 seat seat0 hide_cursor 3000
 
 output * mode 1920x1080 scale 1$transform
-output * bg #000000 solid_color
+
+# 電源ボタン。ページがキーを独り占めしていても効くようにする
+bindsym --inhibited --no-repeat XF86PowerOff exec /usr/local/bin/kiosk-power
 
 exec systemd-cat -t kiosk /usr/local/bin/kiosk
 EOF
@@ -842,19 +938,18 @@ if [ -n "$SSH_CONNECTION" ]; then
 fi
 
 if [ -z "$WAYLAND_DISPLAY" ] && [ "$(tty)" = /dev/tty1 ]; then
-  if compgen -G '/dev/input/by-id/*-kbd' >/dev/null; then
-    echo "Press ESC within 3 seconds for maintenance mode..."
-    read -r -s -t 3 -n 1 key
-    if [ "$key" = $'\e' ]; then
-      echo "Maintenance mode"
-      return
-    fi
-  fi
+  # Esc の長押しは裏で見張るので、起動は待たせない
+  rm -f "$XDG_RUNTIME_DIR/kiosk-maintenance"
+  stty -echo
+  (/usr/local/bin/kiosk-maintenance &)
 
-  while true; do
+  while [ ! -e "$XDG_RUNTIME_DIR/kiosk-maintenance" ]; do
     systemd-cat -t kiosk-sway sway
     sleep 1
   done
+  echo "Maintenance mode (type 'exit' to go back to the kiosk)"
+  while read -r -s -t 0.5 -n 1; do :; done # 押し続けた Esc を読み捨てる
+  stty echo
 fi
 EOF
 }
@@ -863,20 +958,27 @@ write_system_files() {
   # 以前はここで UDP の受け皿を広げていた。標準の大きさで足りるので、残っていれば消す
   sudo rm -f /etc/sysctl.d/99-webrtc-tuning.conf
 
+  # 最初の設定を済ませるためのもので、2 回目からの起動を遅くするだけ
+  [ ! -d /etc/cloud ] || put 644 /etc/cloud/cloud-init.disabled </dev/null
+  local unit
+  for unit in "${UNUSED[@]}"; do
+    [[ $unit != apt-daily* ]] || [ ! -e /usr/bin/unattended-upgrade ] || continue
+    exists "/etc/systemd/system/$unit" || sudo ln -s /dev/null "/etc/systemd/system/$unit" # systemctl mask と同じ
+  done
+
   # Wi-Fi の省電力は、通信の遅れと途切れのもとになる
   put 644 /etc/NetworkManager/conf.d/50-kiosk-wifi.conf <<'EOF'
 [connection]
 wifi.powersave = 2
 EOF
 
-  # リモコンの電源キーで本体が切れないようにする。本体の電源ボタンは、5 秒の長押しで切れる
+  # 電源キーですぐに切れないようにする (代わりに kiosk-power が確認する)。本体の電源ボタンは、5 秒の長押しで切れる
   put 644 /etc/systemd/logind.conf.d/50-kiosk.conf <<'EOF'
 [Login]
 HandlePowerKey=ignore
 HandlePowerKeyLongPress=poweroff
-HandleSuspendKey=ignore
-HandleHibernateKey=ignore
 EOF
+  # 誤って押しやすい無線リモコン。長押しでも切れないようにする
   put 644 /etc/udev/rules.d/99-disable-remote-power.rules <<'EOF'
 ACTION=="add", SUBSYSTEM=="input", ATTRS{idVendor}=="1915", ATTRS{idProduct}=="1025", TAG-="power-switch"
 EOF
