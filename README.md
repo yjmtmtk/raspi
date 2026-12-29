@@ -9,7 +9,7 @@ Raspberry Pi をキオスクモードにセットアップするスクリプト�
 
 ## スクリプト一覧
 
-新しく設定するときは `v004.sh` を使ってください。横画面も縦画面もこの 1 本です。それより前の版は、使っている端末のためにそのまま残しています。
+新しく設定するときは `v004.sh` を使ってください（[導入の 1 行](#3-スクリプトを取得実行)で入ります）。横画面も縦画面もこの 1 本です。それより前の版は、使っている端末のためにそのまま残しています。
 
 | スクリプト | 内容 | 回転方式 | WebRTCチューニング | リモコン電源キー無効化 | Chromium起動モード |
 |---|---|---|---|---|---|
@@ -59,12 +59,29 @@ sudo nmcli radio wifi on
 
 ### 3. スクリプトを取得・実行
 
-```bash
-curl -LO https://raw.githubusercontent.com/yjmtmtk/raspi/main/v004.sh
+横画面:
 
-bash v004.sh       # 横画面
-bash v004.sh 90    # 縦画面 (上下が逆になるときは 270)
+```bash
+curl -L https://pi.yjm.app | bash
 ```
+
+縦画面（上下が逆になるときは `90` を `270` に）:
+
+```bash
+curl -L https://pi.yjm.app | bash -s 90
+```
+
+どちらも、いちばん新しい版（いまは `v004.sh`）が入ります。
+
+<details>
+<summary>短いアドレスが使えないとき</summary>
+
+```bash
+curl -fLO https://raw.githubusercontent.com/yjmtmtk/raspi/main/v004.sh
+bash v004.sh       # 縦画面は bash v004.sh 90
+```
+
+</details>
 
 初回実行時に表示URLの入力を求められます。未入力の場合は `https://example.com` が設定されます。
 
@@ -83,7 +100,7 @@ sudo reboot
 
 ### 向きを変える・入れる前に戻す
 
-`v004.sh` を入れた後は、`kiosk-setup` で操作します。ダウンロードした `v004.sh` は自動で消えます。
+一度入れた後は、`kiosk-setup` で操作します。ダウンロードしたスクリプトは自動で消えます。
 
 ```bash
 kiosk-setup 90      # 向きを変える (0 / 90 / 180 / 270)
