@@ -143,8 +143,7 @@ questions() {
 }
 
 choose_wifi() {
-  local how="" near="" typed
-  local read_password=(find-generic-password -D "AirPort network password" -wa)
+  local how="" near="" typed copied
   [ "$(uname)" != Darwin ] || near=$(mac_wifi)
   echo
   echo "Wi-Fi のつなぎ方"
@@ -166,15 +165,15 @@ choose_wifi() {
   if [ "$how" = 1 ]; then
     ask SSID "Wi-Fi の名前 (違うときは打ち直す)" "$near"
     echo "この Wi-Fi のパスワードを、Mac のキーチェーンから読みます。"
-    WIFI_PASSWORD=$(sudo -p "Mac のログインパスワード (打っても表示されません): " \
-      sh -c 'security "$@" 2>/dev/null' _ "${read_password[@]}" "$SSID" </dev/null) || WIFI_PASSWORD=""
-    if [ -z "$WIFI_PASSWORD" ]; then
-      echo "読めなかったので、Mac の確認の画面を出します。次のとおり入れて「許可」を押してください。"
-      echo "  ユーザ名:   $(id -un)"
-      echo "  パスワード: Mac にログインするときのもの"
-      echo "Wi-Fi のパスワードを手で入れたいときは、「拒否」を押してください。"
-      WIFI_PASSWORD=$(security "${read_password[@]}" "$SSID" 2>/dev/null </dev/null) || WIFI_PASSWORD=""
-    fi
+    echo "確認の画面が出たら、次のとおり入れて「許可」を押してください。"
+    echo "  ユーザ名:   ⌘V で貼り付け ($(id -un) をコピーしてあります)"
+    echo "  パスワード: Mac にログインするときのもの"
+    echo "Wi-Fi のパスワードを手で入れたいときは、「拒否」を押してください。"
+    # この画面のユーザ名は、macOS がいつも空で出す。コピーしてあった文字は、後で戻す
+    copied=$(pbpaste 2>/dev/null) || copied=""
+    printf '%s' "$(id -un)" | pbcopy || true
+    WIFI_PASSWORD=$(security find-generic-password -D "AirPort network password" -wa "$SSID" 2>/dev/null </dev/null) || WIFI_PASSWORD=""
+    printf '%s' "$copied" | pbcopy || true
     if [ "${#WIFI_PASSWORD}" -ge 8 ]; then
       echo "読めました。"
       return
