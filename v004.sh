@@ -128,7 +128,7 @@ setup() {
 
   step "必要なパッケージ (数分かかります)"
   # 前に電源が切れるなどして、入れかけのまま残ったものがあれば済ませる
-  sudo dpkg --configure -a || die "入れかけのパッケージを直せませんでした"
+  sudo dpkg --configure -a || echo "注意: 入れかけのパッケージを直せませんでした。このまま続けます。"
   sudo apt-get update -o APT::Update::Error-Mode=any ||
     echo "注意: パッケージ一覧の一部を取得できませんでした。手元の一覧で続けます。"
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
