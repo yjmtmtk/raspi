@@ -139,16 +139,65 @@ questions() {
   ask URL "表示する URL" "$URL"
   ask ROTATE "画面の向き (横 = 0 / 縦 = 90 / 縦で上下が逆 = 270)" "$ROTATE"
   [ -z "$1" ] || return 0
-  ask SSID "Wi-Fi の名前 (有線 LAN なら - を入れる)" "$SSID"
-  if [ "$SSID" = - ]; then
+  choose_wifi
+}
+
+choose_wifi() {
+  local how="" near="" typed
+  [ "$(uname)" != Darwin ] || near=$(mac_wifi)
+  echo
+  echo "Wi-Fi のつなぎ方"
+  [ -z "$near" ] || echo "  1 = この Mac と同じ Wi-Fi を使う (パスワードは打たなくてよい)"
+  echo "  2 = 名前とパスワードを手で入れる"
+  echo "  3 = Wi-Fi を使わない (有線 LAN)"
+  while :; do
+    ask how "番号" "$([ -n "$near" ] && echo 1 || echo 2)"
+    case "$how" in
+      1) [ -z "$near" ] || break ;;
+      2 | 3) break ;;
+    esac
+  done
+
+  if [ "$how" = 3 ]; then
     SSID="" WIFI_PASSWORD=""
-  elif [ -n "$SSID" ]; then
-    local typed
-    # 入力中のパスワードは画面に出さない
-    read -r -s -p "Wi-Fi のパスワード${WIFI_PASSWORD:+ [前回と同じ]}: " typed </dev/tty || true
-    echo
-    WIFI_PASSWORD=${typed:-$WIFI_PASSWORD}
+    return
   fi
+  if [ "$how" = 1 ]; then
+    ask SSID "Wi-Fi の名前 (違うときは打ち直す)" "$near"
+    echo "この Wi-Fi のパスワードを、Mac のキーチェーンから読みます。"
+    echo "確認の画面が出たら、Mac のユーザー名とパスワードを入れて「許可」を押してください。"
+    WIFI_PASSWORD=$(security find-generic-password -D "AirPort network password" -wa "$SSID" 2>/dev/null </dev/null) || WIFI_PASSWORD=""
+    if [ "${#WIFI_PASSWORD}" -ge 8 ]; then
+      echo "読めました。"
+      return
+    fi
+    WIFI_PASSWORD=""
+    echo "パスワードを読めませんでした。手で入れてください。"
+  else
+    typed=$SSID
+    ask SSID "Wi-Fi の名前" "$SSID"
+    [ "$SSID" = "$typed" ] || WIFI_PASSWORD=""
+    [ -n "$SSID" ] || die "Wi-Fi の名前を入れてください"
+  fi
+  # 入力中のパスワードは画面に出さない
+  read -r -s -p "Wi-Fi のパスワード${WIFI_PASSWORD:+ [前回と同じ]}: " typed </dev/tty || true
+  echo
+  WIFI_PASSWORD=${typed:-$WIFI_PASSWORD}
+}
+
+# この Mac がつながっている Wi-Fi の名前。macOS が伏せるときは、よく使うものの先頭を候補にする
+mac_wifi() {
+  local name device
+  name=$(system_profiler SPAirPortDataType 2>/dev/null |
+    awk 'found { sub(/^ +/, ""); sub(/:$/, ""); print; exit } /Current Network Information:/ { found = 1 }')
+  case "$name" in
+    "" | *redacted*)
+      device=$(networksetup -listallhardwareports 2>/dev/null | awk '/^Hardware Port: Wi-Fi/ { getline; print $2; exit }')
+      name=$(networksetup -listpreferredwirelessnetworks "${device:-en0}" 2>/dev/null |
+        awk 'NR == 2 { sub(/^[ \t]+/, ""); print }')
+      ;;
+  esac
+  printf '%s' "$name"
 }
 
 check() {
