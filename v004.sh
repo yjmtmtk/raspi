@@ -2,17 +2,20 @@
 #
 # Raspberry Pi を、起動すると指定 URL を全画面で開く端末にする (Pi 4 / Pi 5)
 #
-#   bash v004.sh          横画面
-#   bash v004.sh 90       縦画面 (180 / 270 も可)
-#   bash v004.sh 90 https://example.com/   URL も一緒に指定
+#   curl -L https://pi.yjm.app | bash          横画面
+#   curl -L https://pi.yjm.app | bash -s 90    縦画面 (180 / 270 も可)
+#
+# このファイルを直接実行してもよい。URL も一緒に指定できる。
+#
+#   bash setup.sh 90 https://example.com/
 #
 # 入れた後は、同じことを kiosk-setup でできる。
 #
 #   kiosk-url             表示する URL を変える
 #   kiosk-setup 90        向きを変える
-#   kiosk-setup undo      v004 を入れる前の状態に戻す
+#   kiosk-setup undo      キオスクにする前の状態に戻す
 #
-# 何度実行してもよい。v001〜v003 を入れた端末にも、そのまま上から入れられる。
+# 何度実行してもよい。以前の番号つきの版 (v001〜v004) を入れた端末にも、そのまま上から入れられる。
 # 途中で失敗したら、変えた設定は自動で元に戻る。
 
 set -Eeuo pipefail
@@ -23,7 +26,7 @@ AUTOLOGIN=/etc/systemd/system/getty@tty1.service.d/autologin.conf
 SETUP=/usr/local/bin/kiosk-setup
 
 STATE=/var/lib/kiosk
-BEFORE=$STATE/before # v004 を入れる前の控え。最初の 1 回だけ取り、undo で使う
+BEFORE=$STATE/before # キオスクにする前の控え。最初の 1 回だけ取り、undo で使う
 RUN=$STATE/run       # 今回の実行の前の控え。成功したら消す。残っていれば、途中で止まったしるし
 
 # この設定が作るか書き換えるファイルの全部。控えを取るのも戻すのも、この一覧で行う
@@ -111,7 +114,7 @@ setup() {
     *) die "向きは 0 / 90 / 180 / 270 のどれかです: $rotate" ;;
   esac
   self=$(realpath -- "${BASH_SOURCE[0]:-}" 2>/dev/null || true)
-  [ -f "$self" ] || die "ファイルに保存してから、bash v004.sh のように実行してください"
+  [ -f "$self" ] || die "ファイルに保存してから、bash setup.sh のように実行してください"
 
   model=$(tr -d '\0' 2>/dev/null </proc/device-tree/model || true)
   echo "機種: ${model:-不明} / 向き: $rotate"
@@ -172,24 +175,24 @@ setup() {
   step "片付け"
   commit
   # 中身は kiosk-setup に入ったので、ダウンロードしたものは消す。git で管理しているものは残す
-  if [[ $self != "$SETUP" && ${self##*/} == v004*.sh ]] && ! in_git "${self%/*}"; then
+  if [[ $self != "$SETUP" && ${self##*/} == setup*.sh ]] && ! in_git "${self%/*}"; then
     rm -f -- "$self" && echo "$self を消しました (次からは kiosk-setup で実行できます)"
   fi
 
   echo
-  echo "できました。URL を変えるときは kiosk-url、向きを変えるときは kiosk-setup 90、入れる前に戻すときは kiosk-setup undo です。"
+  echo "できました。URL を変えるときは kiosk-url、向きを変えるときは kiosk-setup 90、元に戻すときは kiosk-setup undo です。"
   restart
 }
 
 undo() {
   STEPS=3
-  exists "$BEFORE" || die "控えがないので戻せません (v004 がまだ入っていないか、すでに戻してあります)"
+  exists "$BEFORE" || die "控えがないので戻せません (まだ導入していないか、すでに戻してあります)"
 
   step "いまの設定の控え"
   save "$RUN"
   CHANGED=1
 
-  step "v004 を入れる前の状態に戻す"
+  step "キオスクにする前の状態に戻す"
   restore "$BEFORE" undo
   echo "戻しました"
 
@@ -200,7 +203,7 @@ undo() {
   echo
   echo "入れたパッケージは、ほかで使っているかもしれないので残しています。"
   if [ -d ~/.config/kiosk-chromium ]; then
-    echo "v004 の間のログイン状態などは ~/.config/kiosk-chromium に残っています。不要なら消してください。"
+    echo "キオスクで使っていたログイン状態などは ~/.config/kiosk-chromium に残っています。不要なら消してください。"
   fi
   restart
 }
@@ -272,13 +275,12 @@ save() {
   sudo install -d -m 700 "$STATE" # 控えには URL が入るので、ほかのユーザーに見せない
   sudo mkdir -p "$dir.new/files"
   echo "$HOME" | sudo tee "$dir.new/home" >/dev/null
-  sudo touch "$dir.new/absent" "$dir.new/absent-dirs"
+  sudo touch "$dir.new/absent-dirs"
   for file in "${FILES[@]}"; do
     if exists "$file"; then
       sudo mkdir -p "$dir.new/files${file%/*}"
       sudo cp -a "$file" "$dir.new/files$file"
     else
-      echo "$file" | sudo tee -a "$dir.new/absent" >/dev/null
       parent=${file%/*}
       while ! exists "$parent"; do
         echo "$parent" | sudo tee -a "$dir.new/absent-dirs" >/dev/null
@@ -294,6 +296,7 @@ save() {
 # 控えのとおりに戻す。1 つずつ入れ替えるので、途中で止まってもやり直せる
 restore() {
   local dir=$1 undo=${2:-} file absent parent old
+  sudo test -d "$dir/files" # 控えを読めないまま、消し始めないように
   for file in "${FILES[@]}"; do
     if exists "$dir/files$file"; then
       if [ -n "$undo" ] && [ "$file" = "$URL_FILE" ]; then
@@ -310,12 +313,10 @@ restore() {
       sudo mkdir -p "${file%/*}"
       sudo cp -aT "$dir/files$file" "$file.kiosk-new"
       sudo mv -fT "$file.kiosk-new" "$file"
+    else
+      sudo rm -f "$file" "$file.kiosk-new"
     fi
   done
-  absent=$(sudo cat "$dir/absent")
-  while read -r file; do
-    [ -z "$file" ] || sudo rm -f "$file" "$file.kiosk-new"
-  done <<<"$absent"
   # この設定のために作ったフォルダーは、空なら消す
   absent=$(sudo sort -ru "$dir/absent-dirs")
   while read -r parent; do
@@ -448,7 +449,7 @@ def set_volume():
 
 
 def prepare_profile():
-    """v003 までの設定やログイン状態を引き継ぐ (元のものは残す)"""
+    """以前の版で使っていた設定やログイン状態を引き継ぐ (元のものは残す)"""
     if not PROFILE.exists() and OLD_PROFILE.is_dir():
         temp = PROFILE.with_name(PROFILE.name + ".tmp")
         shutil.rmtree(temp, ignore_errors=True)
