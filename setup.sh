@@ -739,6 +739,7 @@ EOF
 write_status() {
   put 755 /usr/local/bin/kiosk-status <<'EOF'
 #!/bin/bash
+echo "名前:     $(hostname).local"
 echo "機種:     $(tr -d '\0' 2>/dev/null </proc/device-tree/model)"
 echo "稼働:     $(uptime -p)"
 echo "メモリ:   $(free -h | awk '/^Mem/ {print $3 " / " $2 " 使用"}')"

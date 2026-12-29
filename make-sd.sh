@@ -35,8 +35,8 @@ ask() {
 quote() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
 
 main() {
-  URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY=JP NAME=kiosk
-  local card custom="" key="" pub again tmp zone user
+  URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY=JP NAME=""
+  local card custom="" key="" pub again tmp zone
 
   tmp=$(mktemp -d)
   # shellcheck disable=SC2064
@@ -56,12 +56,13 @@ main() {
     echo "  URL:    $(printf '%s' "$URL" | sed -E 's#^([a-z]+://[^/?#]*).*#\1/...#')"
     echo "  向き:   $ROTATE"
     [ -n "$custom" ] || echo "  Wi-Fi:  ${SSID:-使わない (有線 LAN)}"
-    [ -n "$custom" ] || echo "  名前:   $NAME"
     ask again "この設定で書きますか? (Enter = はい / n = 変える)"
     case "$again" in n | N | no) questions "$custom" ;; esac
   else
     questions "$custom"
   fi
+  # 前回の答えは出さない。Enter だけで 2 枚目を作っても、同じ名前にならないようにする
+  [ -n "$custom" ] || ask NAME "ラズパイの名前 (Enter = 1 台ごとに違う名前を自動で付ける)"
   check
   save
 
@@ -102,11 +103,12 @@ main() {
   echo
   echo "ラズパイに挿して、テレビにつないで、電源を入れてください。"
   echo "10 分ほどで、ひとりでにキオスクになります。進み具合はテレビに出ます。"
-  if [ -z "$custom" ]; then
+  if [ -n "$NAME" ]; then
     # 書き直した microSD は鍵が変わるので、前のものを忘れておく
     ssh-keygen -R "$NAME.local" >/dev/null 2>&1 || true
-    user=pi
-    echo "中に入りたいときは: ssh $user@$NAME.local"
+    echo "中に入りたいときは: ssh pi@$NAME.local"
+  elif [ -z "$custom" ]; then
+    echo "名前は kiosk-1a2b のように付きます。導入中のテレビに、中に入るためのコマンドと一緒に出ます。"
   fi
 }
 
@@ -147,7 +149,6 @@ questions() {
     echo
     WIFI_PASSWORD=${typed:-$WIFI_PASSWORD}
   fi
-  ask NAME "ラズパイの名前 (英数字。2 台目からは別の名前に)" "$NAME"
 }
 
 check() {
@@ -155,7 +156,7 @@ check() {
   [ -n "$URL" ] || die "URL を入れてください"
   case "$ROTATE" in 0 | 90 | 180 | 270) ;; *) die "向きは 0 / 90 / 180 / 270 のどれかです: $ROTATE" ;; esac
   case "$text" in *[[:cntrl:]]*) die "URL か Wi-Fi の設定に、使えない文字が入っています" ;; esac
-  if ! printf '%s' "$NAME" | grep -qE '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'; then
+  if [ -n "$NAME" ] && ! printf '%s' "$NAME" | grep -qE '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'; then
     die "名前は、英小文字と数字と - だけにしてください: $NAME"
   fi
   if [ -n "$WIFI_PASSWORD" ] && [ "${#WIFI_PASSWORD}" -lt 8 ]; then
@@ -173,7 +174,6 @@ load() {
       SSID) SSID=$value ;;
       WIFI_PASSWORD) WIFI_PASSWORD=$value ;;
       COUNTRY) COUNTRY=$value ;;
-      NAME) NAME=$value ;;
     esac
   done <"$SAVED"
 }
@@ -181,7 +181,7 @@ load() {
 # 本人だけが読めるファイルに覚える (umask 077)
 save() {
   mkdir -p "$(dirname "$SAVED")"
-  printf '%s\n' "URL=$URL" "ROTATE=$ROTATE" "SSID=$SSID" "WIFI_PASSWORD=$WIFI_PASSWORD" "COUNTRY=$COUNTRY" "NAME=$NAME" >"$SAVED"
+  printf '%s\n' "URL=$URL" "ROTATE=$ROTATE" "SSID=$SSID" "WIFI_PASSWORD=$WIFI_PASSWORD" "COUNTRY=$COUNTRY" >"$SAVED"
 }
 
 # SSH はパスワードを使わず、この Mac の鍵で入る
@@ -208,8 +208,8 @@ write_user_data() {
   cat <<EOF
 #cloud-config
 $MARK
-hostname: $NAME
-manage_etc_hosts: true
+${NAME:+hostname: $NAME
+}manage_etc_hosts: true
 timezone: $1
 enable_ssh: true
 ssh_pwauth: false
@@ -327,6 +327,17 @@ wait_network() {
   done
 }
 
+# Without a name every Raspberry Pi would be "raspberrypi". Use the end of its serial number instead
+set_name() {
+  local id
+  [ "$(hostname)" = raspberrypi ] || return 0
+  id=$(tr -d '\0' 2>/dev/null </proc/device-tree/serial-number)
+  id=${id:-$(cat /etc/machine-id)}
+  raspi-config nonint do_hostname "kiosk-${id: -4}"
+  systemctl try-restart avahi-daemon
+  log "name: $(hostname)"
+}
+
 install() {
   local home line rc
   home=$(getent passwd "$user" | cut -d: -f6)
@@ -371,6 +382,7 @@ run() {
       nmcli radio wifi on 2>/dev/null
       ;;
   esac
+  set_name
 
   for try in 1 2 3; do
     wait_network
@@ -380,7 +392,7 @@ run() {
       rm -rf "$DIR" /boot/firmware/vendor-data $UNIT
       sync
       screen "[3/3] Done. Restarting..."
-      sleep 3
+      sleep 10
       systemctl reboot
       return
     fi
