@@ -15,7 +15,7 @@
 #   kiosk-setup 90        向きを変える
 #   kiosk-setup undo      キオスクにする前の状態に戻す
 #
-# 何度実行してもよい。以前の番号つきの版 (v001〜v004) を入れた端末にも、そのまま上から入れられる。
+# 何度実行してもよい。設定済みの端末にも、そのまま上から入れられる。
 # 途中で失敗したら、変えた設定は自動で元に戻る。
 
 set -Eeuo pipefail
@@ -740,6 +740,13 @@ fi
 # 招待リンクのような秘密を含むことがあるので、サイトの名前だけを出す
 echo "サイト:   $(sed -E 's#^([a-z]+://)([^/?\#]*@)?([^/?\#]+).*#\1\3#' /boot/firmware/kiosk_url.txt 2>/dev/null | head -n1)"
 echo "ブラウザ: $(pgrep -f -- '--remote-debugging-pipe' >/dev/null && echo 動いています || echo 動いていません)"
+# 起動してから、読み取りが間に合わずに捨てた UDP の数。通話の後に増えていたら、受け皿が足りていない
+dropped=$(cat /proc/net/snmp /proc/net/snmp6 2>/dev/null | awk '
+  $1 == "Udp:" && !n { for (i = 2; i <= NF; i++) if ($i == "RcvbufErrors") n = i; next }
+  $1 == "Udp:" { sum += $n }
+  $1 == "Udp6RcvbufErrors" { sum += $2 }
+  END { print sum + 0 }')
+echo "UDP あふれ: $dropped 個 (起動してから)"
 echo "映像出力:"
 for c in /sys/class/drm/card*-HDMI-A-*; do
   [ -e "$c/status" ] && echo "  ${c##*card?-}: $(cat "$c/status")"
@@ -853,13 +860,8 @@ EOF
 }
 
 write_system_files() {
-  # 映像と音声の通信で、受け皿があふれて欠けるのを防ぐ
-  put 644 /etc/sysctl.d/99-webrtc-tuning.conf <<'EOF'
-net.core.rmem_max = 1048576
-net.core.wmem_max = 1048576
-net.core.rmem_default = 262144
-net.core.wmem_default = 262144
-EOF
+  # 以前はここで UDP の受け皿を広げていた。標準の大きさで足りるので、残っていれば消す
+  sudo rm -f /etc/sysctl.d/99-webrtc-tuning.conf
 
   # Wi-Fi の省電力は、通信の遅れと途切れのもとになる
   put 644 /etc/NetworkManager/conf.d/50-kiosk-wifi.conf <<'EOF'
