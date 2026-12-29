@@ -769,7 +769,7 @@ done
 echo "カメラ:"
 for c in /sys/class/video4linux/video*; do
   [[ $(readlink -f "$c/device" 2>/dev/null) == */usb* ]] && cat "$c/name"
-done | sort -u | sed 's/^/  /'
+done | sort -u | sed 's/^/  /' | grep . || echo "  USB カメラが見つかりません。ケーブルと差し込み口を確かめてください"
 echo "最近の記録:"
 journalctl -b -t kiosk -t kiosk-tv -n 15 --no-pager -o short 2>/dev/null | sed 's/^/  /'
 EOF
