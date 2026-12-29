@@ -143,53 +143,35 @@ questions() {
 }
 
 choose_wifi() {
-  local how="" near="" typed copied
+  local before=$SSID near="" typed problem
   [ "$(uname)" != Darwin ] || near=$(mac_wifi)
-  echo
-  echo "Wi-Fi のつなぎ方"
-  [ -z "$near" ] || echo "  1 = この Mac と同じ Wi-Fi を使う (パスワードは打たなくてよい)"
-  echo "  2 = 名前とパスワードを手で入れる"
-  echo "  3 = Wi-Fi を使わない (有線 LAN)"
-  while :; do
-    ask how "番号" "$([ -n "$near" ] && echo 1 || echo 2)"
-    case "$how" in
-      1) [ -z "$near" ] || break ;;
-      2 | 3) break ;;
-    esac
-  done
-
-  if [ "$how" = 3 ]; then
+  ask SSID "Wi-Fi の名前 (有線 LAN なら - を入れる)" "${near:-$SSID}"
+  if [ -z "$SSID" ] || [ "$SSID" = - ]; then
     SSID="" WIFI_PASSWORD=""
     return
   fi
-  if [ "$how" = 1 ]; then
-    ask SSID "Wi-Fi の名前 (違うときは打ち直す)" "$near"
-    echo "この Wi-Fi のパスワードを、Mac のキーチェーンから読みます。"
-    echo "確認の画面が出たら、次のとおり入れて「許可」を押してください。"
-    echo "  ユーザ名:   ⌘V で貼り付け ($(id -un) をコピーしてあります)"
-    echo "  パスワード: Mac にログインするときのもの"
-    echo "Wi-Fi のパスワードを手で入れたいときは、「拒否」を押してください。"
-    # この画面のユーザ名は、macOS がいつも空で出す。コピーしてあった文字は、後で戻す
-    copied=$(pbpaste 2>/dev/null) || copied=""
-    printf '%s' "$(id -un)" | pbcopy || true
-    WIFI_PASSWORD=$(security find-generic-password -D "AirPort network password" -wa "$SSID" 2>/dev/null </dev/null) || WIFI_PASSWORD=""
-    printf '%s' "$copied" | pbcopy || true
-    if [ "${#WIFI_PASSWORD}" -ge 8 ]; then
-      echo "読めました。"
-      return
-    fi
-    WIFI_PASSWORD=""
-    echo "パスワードを読めませんでした。手で入れてください。"
-  else
-    typed=$SSID
-    ask SSID "Wi-Fi の名前" "$SSID"
-    [ "$SSID" = "$typed" ] || WIFI_PASSWORD=""
-    [ -n "$SSID" ] || die "Wi-Fi の名前を入れてください"
+  [ "$SSID" = "$before" ] || WIFI_PASSWORD=""
+
+  echo "Wi-Fi のパスワードは、打ち間違いに気づけるように、そのまま表示します。"
+  while :; do
+    ask typed "Wi-Fi のパスワード ($([ -n "$WIFI_PASSWORD" ] && echo "Enter = 前回と同じ" || echo "なければ Enter"))"
+    typed=${typed:-$WIFI_PASSWORD}
+    problem=$(password_problem "$typed")
+    [ -n "$problem" ] || break
+    echo "$problem もう一度入れてください。"
+  done
+  WIFI_PASSWORD=$typed
+}
+
+# Wi-Fi のパスワードとしてありえない形なら、理由を出す。合っているかどうかは、つないでみるまで分からない
+password_problem() {
+  if printf '%s' "$1" | LC_ALL=C grep -q '[^ -~]'; then
+    echo "全角の文字など、使えない文字が入っています。"
+  elif [ "${#1}" -gt 0 ] && [ "${#1}" -lt 8 ]; then
+    echo "短すぎます (${#1} 文字)。8 文字以上のはずです。"
+  elif [ "${#1}" -gt 63 ] && ! printf '%s' "$1" | grep -qE '^[0-9A-Fa-f]{64}$'; then
+    echo "長すぎます (${#1} 文字)。63 文字までのはずです。"
   fi
-  # 入力中のパスワードは画面に出さない
-  read -r -s -p "Wi-Fi のパスワード${WIFI_PASSWORD:+ [前回と同じ]}: " typed </dev/tty || true
-  echo
-  WIFI_PASSWORD=${typed:-$WIFI_PASSWORD}
 }
 
 # この Mac がつながっている Wi-Fi の名前。macOS が伏せるときは、よく使うものの先頭を候補にする
@@ -214,9 +196,6 @@ check() {
   case "$text" in *[[:cntrl:]]*) die "URL か Wi-Fi の設定に、使えない文字が入っています" ;; esac
   if [ -n "$NAME" ] && ! printf '%s' "$NAME" | grep -qE '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'; then
     die "名前は、英小文字と数字と - だけにしてください: $NAME"
-  fi
-  if [ -n "$WIFI_PASSWORD" ] && [ "${#WIFI_PASSWORD}" -lt 8 ]; then
-    die "Wi-Fi のパスワードは 8 文字以上のはずです"
   fi
 }
 
