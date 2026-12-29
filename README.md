@@ -28,17 +28,23 @@ curl -L https://pi.yjm.app | bash
 
 ### A. microSD を挿すだけ（Mac）
 
-1. [Raspberry Pi Imager](https://www.raspberrypi.com/software/) で、**Raspberry Pi OS Lite (64-bit)** を microSD に書き込みます。ユーザーや Wi-Fi などの設定は、しなくてかまいません
+1. [Raspberry Pi Imager](https://www.raspberrypi.com/software/) で、**Raspberry Pi OS Lite (64-bit)** を microSD に書き込みます。途中の「Customisation」の画面（ホスト名、ユーザー、Wi-Fi など）は、**SKIP CUSTOMISATION** を押して飛ばします。飛ばしたときは、次の手順 2 を必ず実行してください。しないと、ユーザーも Wi-Fi もないままになります
 2. microSD を Mac に挿し直し、ターミナルで次を実行します
 
    ```bash
    curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi/main/make-sd.sh | bash
    ```
 
-   URL、向き、Wi-Fi、名前を聞かれます。答えは Mac に保存するので、2 枚目からは Enter を押すだけです
-3. microSD をラズパイに挿し、画面をつないで電源を入れます。10 分ほどで、ひとりでにキオスクになります。進み具合は画面に出ます
+   URL、向き、Wi-Fi、名前を聞かれます。名前のほかは Mac に保存するので、2 枚目からは Enter を押すだけです
 
-中に入るときは `ssh pi@kiosk.local` です。Mac の SSH の鍵で入れるので、パスワードはいりません。導入に失敗したときは、microSD の `kiosk-log.txt` に記録が残ります。
+   Wi-Fi は、**この Mac と同じものを使う**、**手で入れる**、**有線 LAN** から選べます。Mac と同じものを選ぶと、パスワードをキーチェーンから読むので、打たずに済みます。確認の画面が出たら、Mac のユーザー名とパスワードを入れてください。読めないときは、手で入れる形に切り替わります
+3. microSD をラズパイに挿し、画面をつないで電源を入れます。ラズパイが最新の `setup.sh` を取ってきて実行し、10 分ほどで、ひとりでにキオスクになります。進み具合は画面に出ます
+
+microSD に入るのは、答えた内容と「最初の起動で `setup.sh` を取ってきて実行する」という指示だけです。前に作った microSD でも、電源を入れた時点の最新版が入ります。入れるものや設定を変えるときは、`setup.sh` だけを直します。
+
+**同じ場所で 2 台以上使うとき**: 名前を空のままにすると、`kiosk-1a2b` のように 1 台ごとに違う名前が自動で付きます（Imager で名前を空にしたときも同じです）。自分で決めるときは、1 台ずつ違う名前にしてください。後から変えるときは `sudo raspi-config nonint do_hostname 新しい名前` を実行して、再起動します。
+
+中に入るときは `ssh pi@名前.local` です。名前は、導入中の画面と `kiosk-status` に出ます。Mac の SSH の鍵で入れるので、パスワードはいりません。導入に失敗したときは、microSD の `kiosk-log.txt` に記録が残ります。
 
 Wi-Fi のパスワードは、導入が終わるまで microSD に、その後も Mac の `~/.config/raspi-kiosk/settings` に、そのままの文字で残ります。
 

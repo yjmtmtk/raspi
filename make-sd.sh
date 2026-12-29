@@ -7,13 +7,14 @@
 #
 #      curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi/main/make-sd.sh | bash
 #
+# microSD に書くのは、答えた内容と、ラズパイの最初の起動で最新の setup.sh を取ってきて実行する
+# 指示だけ。何を入れてどう設定するかは、すべて setup.sh にある。
 # 答えた内容はこの Mac に覚えるので、次からは Enter を押すだけでよい。
 # macOS に入っている古い bash (3.2) でも動くように書く。
 
 set -eu
 umask 077
 
-BASE=${KIOSK_BASE:-https://raw.githubusercontent.com/yjmtmtk/raspi/main}
 SAVED=${XDG_CONFIG_HOME:-$HOME/.config}/raspi-kiosk/settings
 MARK="# raspi-kiosk make-sd.sh"
 
@@ -34,8 +35,8 @@ ask() {
 quote() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
 
 main() {
-  URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY=JP NAME=kiosk
-  local card custom="" key="" pub again tmp setup zone user
+  URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY=JP NAME=""
+  local card custom="" key="" pub again tmp zone
 
   tmp=$(mktemp -d)
   # shellcheck disable=SC2064
@@ -55,23 +56,15 @@ main() {
     echo "  URL:    $(printf '%s' "$URL" | sed -E 's#^([a-z]+://[^/?#]*).*#\1/...#')"
     echo "  向き:   $ROTATE"
     [ -n "$custom" ] || echo "  Wi-Fi:  ${SSID:-使わない (有線 LAN)}"
-    [ -n "$custom" ] || echo "  名前:   $NAME"
     ask again "この設定で書きますか? (Enter = はい / n = 変える)"
     case "$again" in n | N | no) questions "$custom" ;; esac
   else
     questions "$custom"
   fi
+  # 前回の答えは出さない。Enter だけで 2 枚目を作っても、同じ名前にならないようにする
+  [ -n "$custom" ] || ask NAME "ラズパイの名前 (Enter = 1 台ごとに違う名前を自動で付ける)"
   check
   save
-
-  # このファイルの隣に setup.sh があればそれを、なければ最新のものを使う
-  setup=""
-  [ ! -f "${BASH_SOURCE[0]:-}" ] || setup=$(dirname "${BASH_SOURCE[0]}")/setup.sh
-  if [ ! -f "$setup" ]; then
-    setup=$tmp/setup.sh
-    curl -fsSL -o "$setup" "$BASE/setup.sh" || die "setup.sh をダウンロードできません。ネットワークを確かめてください"
-  fi
-  tail -n 1 "$setup" | grep -q '^main "\$@"$' || die "setup.sh が最後まで届いていません。もう一度実行してください"
 
   if [ -z "$custom" ]; then
     find_key
@@ -87,7 +80,7 @@ main() {
   echo
   echo "microSD に書いています..."
   mkdir -p "$card/kiosk-setup"
-  put "$setup" "$card/kiosk-setup/setup.sh"
+  rm -f "$card/kiosk-setup/setup.sh" # 以前の make-sd.sh が書いたもの
   put "$tmp/firstboot.sh" "$card/kiosk-setup/firstboot.sh"
   put "$tmp/settings" "$card/kiosk-setup/settings"
   rm -f "$card/kiosk-log.txt"
@@ -110,11 +103,12 @@ main() {
   echo
   echo "ラズパイに挿して、テレビにつないで、電源を入れてください。"
   echo "10 分ほどで、ひとりでにキオスクになります。進み具合はテレビに出ます。"
-  if [ -z "$custom" ]; then
+  if [ -n "$NAME" ]; then
     # 書き直した microSD は鍵が変わるので、前のものを忘れておく
     ssh-keygen -R "$NAME.local" >/dev/null 2>&1 || true
-    user=pi
-    echo "中に入りたいときは: ssh $user@$NAME.local"
+    echo "中に入りたいときは: ssh pi@$NAME.local"
+  elif [ -z "$custom" ]; then
+    echo "名前は kiosk-1a2b のように付きます。導入中のテレビに、中に入るためのコマンドと一緒に出ます。"
   fi
 }
 
@@ -145,17 +139,65 @@ questions() {
   ask URL "表示する URL" "$URL"
   ask ROTATE "画面の向き (横 = 0 / 縦 = 90 / 縦で上下が逆 = 270)" "$ROTATE"
   [ -z "$1" ] || return 0
-  ask SSID "Wi-Fi の名前 (有線 LAN なら - を入れる)" "$SSID"
-  if [ "$SSID" = - ]; then
+  choose_wifi
+}
+
+choose_wifi() {
+  local how="" near="" typed
+  [ "$(uname)" != Darwin ] || near=$(mac_wifi)
+  echo
+  echo "Wi-Fi のつなぎ方"
+  [ -z "$near" ] || echo "  1 = この Mac と同じ Wi-Fi を使う (パスワードは打たなくてよい)"
+  echo "  2 = 名前とパスワードを手で入れる"
+  echo "  3 = Wi-Fi を使わない (有線 LAN)"
+  while :; do
+    ask how "番号" "$([ -n "$near" ] && echo 1 || echo 2)"
+    case "$how" in
+      1) [ -z "$near" ] || break ;;
+      2 | 3) break ;;
+    esac
+  done
+
+  if [ "$how" = 3 ]; then
     SSID="" WIFI_PASSWORD=""
-  elif [ -n "$SSID" ]; then
-    local typed
-    # 入力中のパスワードは画面に出さない
-    read -r -s -p "Wi-Fi のパスワード${WIFI_PASSWORD:+ [前回と同じ]}: " typed </dev/tty || true
-    echo
-    WIFI_PASSWORD=${typed:-$WIFI_PASSWORD}
+    return
   fi
-  ask NAME "ラズパイの名前 (英数字。2 台目からは別の名前に)" "$NAME"
+  if [ "$how" = 1 ]; then
+    ask SSID "Wi-Fi の名前 (違うときは打ち直す)" "$near"
+    echo "この Wi-Fi のパスワードを、Mac のキーチェーンから読みます。"
+    echo "確認の画面が出たら、Mac のユーザー名とパスワードを入れて「許可」を押してください。"
+    WIFI_PASSWORD=$(security find-generic-password -D "AirPort network password" -wa "$SSID" 2>/dev/null </dev/null) || WIFI_PASSWORD=""
+    if [ "${#WIFI_PASSWORD}" -ge 8 ]; then
+      echo "読めました。"
+      return
+    fi
+    WIFI_PASSWORD=""
+    echo "パスワードを読めませんでした。手で入れてください。"
+  else
+    typed=$SSID
+    ask SSID "Wi-Fi の名前" "$SSID"
+    [ "$SSID" = "$typed" ] || WIFI_PASSWORD=""
+    [ -n "$SSID" ] || die "Wi-Fi の名前を入れてください"
+  fi
+  # 入力中のパスワードは画面に出さない
+  read -r -s -p "Wi-Fi のパスワード${WIFI_PASSWORD:+ [前回と同じ]}: " typed </dev/tty || true
+  echo
+  WIFI_PASSWORD=${typed:-$WIFI_PASSWORD}
+}
+
+# この Mac がつながっている Wi-Fi の名前。macOS が伏せるときは、よく使うものの先頭を候補にする
+mac_wifi() {
+  local name device
+  name=$(system_profiler SPAirPortDataType 2>/dev/null |
+    awk 'found { sub(/^ +/, ""); sub(/:$/, ""); print; exit } /Current Network Information:/ { found = 1 }')
+  case "$name" in
+    "" | *redacted*)
+      device=$(networksetup -listallhardwareports 2>/dev/null | awk '/^Hardware Port: Wi-Fi/ { getline; print $2; exit }')
+      name=$(networksetup -listpreferredwirelessnetworks "${device:-en0}" 2>/dev/null |
+        awk 'NR == 2 { sub(/^[ \t]+/, ""); print }')
+      ;;
+  esac
+  printf '%s' "$name"
 }
 
 check() {
@@ -163,7 +205,7 @@ check() {
   [ -n "$URL" ] || die "URL を入れてください"
   case "$ROTATE" in 0 | 90 | 180 | 270) ;; *) die "向きは 0 / 90 / 180 / 270 のどれかです: $ROTATE" ;; esac
   case "$text" in *[[:cntrl:]]*) die "URL か Wi-Fi の設定に、使えない文字が入っています" ;; esac
-  if ! printf '%s' "$NAME" | grep -qE '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'; then
+  if [ -n "$NAME" ] && ! printf '%s' "$NAME" | grep -qE '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'; then
     die "名前は、英小文字と数字と - だけにしてください: $NAME"
   fi
   if [ -n "$WIFI_PASSWORD" ] && [ "${#WIFI_PASSWORD}" -lt 8 ]; then
@@ -181,7 +223,6 @@ load() {
       SSID) SSID=$value ;;
       WIFI_PASSWORD) WIFI_PASSWORD=$value ;;
       COUNTRY) COUNTRY=$value ;;
-      NAME) NAME=$value ;;
     esac
   done <"$SAVED"
 }
@@ -189,7 +230,7 @@ load() {
 # 本人だけが読めるファイルに覚える (umask 077)
 save() {
   mkdir -p "$(dirname "$SAVED")"
-  printf '%s\n' "URL=$URL" "ROTATE=$ROTATE" "SSID=$SSID" "WIFI_PASSWORD=$WIFI_PASSWORD" "COUNTRY=$COUNTRY" "NAME=$NAME" >"$SAVED"
+  printf '%s\n' "URL=$URL" "ROTATE=$ROTATE" "SSID=$SSID" "WIFI_PASSWORD=$WIFI_PASSWORD" "COUNTRY=$COUNTRY" >"$SAVED"
 }
 
 # SSH はパスワードを使わず、この Mac の鍵で入る
@@ -216,8 +257,8 @@ write_user_data() {
   cat <<EOF
 #cloud-config
 $MARK
-hostname: $NAME
-manage_etc_hosts: true
+${NAME:+hostname: $NAME
+}manage_etc_hosts: true
 timezone: $1
 enable_ssh: true
 ssh_pwauth: false
@@ -272,8 +313,9 @@ EOF
 write_firstboot() {
   cat <<'EOF'
 #!/bin/bash
-# Installs the kiosk on first boot and shows the progress on the TV.
+# Downloads the latest setup.sh on first boot, runs it, and shows the progress on the TV.
 
+SETUP=https://raw.githubusercontent.com/yjmtmtk/raspi/main/setup.sh
 DIR=/boot/firmware/kiosk-setup
 LOG=/boot/firmware/kiosk-log.txt
 UNIT=/etc/systemd/system/kiosk-firstboot.service
@@ -299,9 +341,6 @@ UNIT
   systemctl start --no-block kiosk-firstboot.service
   exit
 fi
-
-STEPS=("Checking" "Installing packages (takes several minutes)" "Backing up settings"
-  "Installing the kiosk" "Changing system settings" "Cleaning up")
 
 log() { echo "$(date '+%F %T') $*" >>"$LOG"; }
 
@@ -337,23 +376,33 @@ wait_network() {
   done
 }
 
+# Without a name every Raspberry Pi would be "raspberrypi". Use the end of its serial number instead
+set_name() {
+  local id
+  [ "$(hostname)" = raspberrypi ] || return 0
+  id=$(tr -d '\0' 2>/dev/null </proc/device-tree/serial-number)
+  id=${id:-$(cat /etc/machine-id)}
+  raspi-config nonint do_hostname "kiosk-${id: -4}"
+  systemctl try-restart avahi-daemon
+  log "name: $(hostname)"
+}
+
 install() {
-  local home line n rc
+  local home line rc
   home=$(getent passwd "$user" | cut -d: -f6)
-  command install -m 644 -o "$user" "$DIR/setup.sh" "$home/setup.sh" || return 1
   # Only during the setup: setup.sh cannot ask for a password here
   (umask 227 && echo "$user ALL=(ALL) NOPASSWD:ALL" >$SUDOERS)
   : >/run/kiosk-setup.out
+  # setup.sh prints "== [step/steps] name"
   while IFS= read -r line; do
     printf '%s\n' "$line" >>/run/kiosk-setup.out
-    if [[ $line =~ ^==\ \[([0-9]+)/([0-9]+)\] ]]; then
-      n=${BASH_REMATCH[1]}
-      screen "[2/3] Installing: step $n of ${BASH_REMATCH[2]}" "" "${STEPS[n - 1]}" "" "Please do not turn off the power."
+    if [[ $line =~ ^==\ \[([0-9]+)/([0-9]+)\]\ (.*) ]]; then
+      screen "[2/3] Installing: step ${BASH_REMATCH[1]} of ${BASH_REMATCH[2]}" "" "${BASH_REMATCH[3]}" "" "Please do not turn off the power."
     elif [[ $line =~ ^(Get:|Unpacking|Setting\ up) ]]; then
       printf '\r\033[K  %s' "${line:0:70}"
     fi
-  done < <(runuser -u "$user" -- env HOME="$home" USER="$user" LOGNAME="$user" KIOSK_NO_REBOOT=1 \
-    bash -c 'cd && bash setup.sh "$@" </dev/null 2>&1; echo "exit=$?"' _ "$rotate" "$url")
+  done < <(runuser -u "$user" -- env HOME="$home" USER="$user" LOGNAME="$user" KIOSK_FIRSTBOOT=1 \
+    bash -c 'exec 2>&1 </dev/null; cd && curl -fsSLO "$1" && bash setup.sh "${@:2}"; echo "exit=$?"' _ "$SETUP" "$rotate" "$url")
   rm -f $SUDOERS
   rc=$(sed -n 's/^exit=//p' /run/kiosk-setup.out | tail -n 1)
   log "setup.sh: exit ${rc:-?}"
@@ -382,6 +431,7 @@ run() {
       nmcli radio wifi on 2>/dev/null
       ;;
   esac
+  set_name
 
   for try in 1 2 3; do
     wait_network
@@ -391,7 +441,7 @@ run() {
       rm -rf "$DIR" /boot/firmware/vendor-data $UNIT
       sync
       screen "[3/3] Done. Restarting..."
-      sleep 3
+      sleep 10
       systemctl reboot
       return
     fi
