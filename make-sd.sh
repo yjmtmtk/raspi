@@ -144,6 +144,7 @@ questions() {
 
 choose_wifi() {
   local how="" near="" typed
+  local read_password=(find-generic-password -D "AirPort network password" -wa)
   [ "$(uname)" != Darwin ] || near=$(mac_wifi)
   echo
   echo "Wi-Fi のつなぎ方"
@@ -165,8 +166,15 @@ choose_wifi() {
   if [ "$how" = 1 ]; then
     ask SSID "Wi-Fi の名前 (違うときは打ち直す)" "$near"
     echo "この Wi-Fi のパスワードを、Mac のキーチェーンから読みます。"
-    echo "確認の画面が出たら、Mac のユーザー名とパスワードを入れて「許可」を押してください。"
-    WIFI_PASSWORD=$(security find-generic-password -D "AirPort network password" -wa "$SSID" 2>/dev/null </dev/null) || WIFI_PASSWORD=""
+    WIFI_PASSWORD=$(sudo -p "Mac のログインパスワード (打っても表示されません): " \
+      sh -c 'security "$@" 2>/dev/null' _ "${read_password[@]}" "$SSID" </dev/null) || WIFI_PASSWORD=""
+    if [ -z "$WIFI_PASSWORD" ]; then
+      echo "読めなかったので、Mac の確認の画面を出します。次のとおり入れて「許可」を押してください。"
+      echo "  ユーザ名:   $(id -un)"
+      echo "  パスワード: Mac にログインするときのもの"
+      echo "Wi-Fi のパスワードを手で入れたいときは、「拒否」を押してください。"
+      WIFI_PASSWORD=$(security "${read_password[@]}" "$SSID" 2>/dev/null </dev/null) || WIFI_PASSWORD=""
+    fi
     if [ "${#WIFI_PASSWORD}" -ge 8 ]; then
       echo "読めました。"
       return
