@@ -44,7 +44,7 @@ FILES=(
   /etc/chromium/policies/managed/kiosk.json
   /etc/systemd/logind.conf.d/50-kiosk.conf
   /usr/local/bin/kiosk
-  "$LIB"/{browser,tv,status,power,maintenance,url,screen,wifi,identity}
+  "$LIB"/{browser,tv,status,power,maintenance,url,screen,volume,wifi,identity}
   "$SETUP"
   "$HOME/.config/sway/config"
   "$HOME/.config/kiosk-screen"
@@ -150,7 +150,7 @@ setup() {
     echo "注意: パッケージ一覧の一部を取得できませんでした。手元の一覧で続けます。"
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     -o DPkg::Lock::Timeout=300 -o APT::Keep-Downloaded-Packages=false \
-    sway chromium python3 fuzzel \
+    sway chromium python3 fuzzel wob \
     pipewire pipewire-pulse wireplumber rtkit \
     fonts-ipafont-gothic fonts-ipafont-mincho \
     cec-utils v4l-utils ir-keytable ||
@@ -174,6 +174,7 @@ setup() {
   write_maintenance
   write_url
   write_screen
+  write_volume
   write_wifi
   write_identity
   write_user_files "$rotate"
@@ -548,11 +549,10 @@ def wait_for_site():
     log(f"サイトにつながらないまま開きます: {reason}")
 
 
-def set_volume():
-    """音の準備ができしだい最大にする"""
+def unmute():
+    """音の準備ができしだい、消音を解く。音量は、前に電源を切ったときのまま"""
     for _ in range(60):
-        if subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "1.0"], capture_output=True).returncode == 0:
-            subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"], capture_output=True)
+        if subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"], capture_output=True).returncode == 0:
             return
         time.sleep(1)
     log("音の出力先が見つかりません")
@@ -753,7 +753,7 @@ def main():
     guard = open(Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "kiosk.lock", "w")
     fcntl.flock(guard, fcntl.LOCK_EX)
 
-    threading.Thread(target=set_volume, daemon=True).start()
+    threading.Thread(target=unmute, daemon=True).start()
     wait_for_site()
     prepare_profile()
 
@@ -1268,6 +1268,49 @@ match sys.argv[1:]:
 EOF
 }
 
+# 音量キー
+write_volume() {
+  put 755 "$LIB/volume" <<'EOF'
+#!/bin/bash
+# volume up / down / mute    音量を変えて、いまの大きさを画面に出す
+# volume show                画面に出す係。Sway から動かし続ける
+
+SINK=@DEFAULT_AUDIO_SINK@
+PIPE=$XDG_RUNTIME_DIR/kiosk-volume
+
+if [ "$1" = show ]; then
+  rm -f "$PIPE"
+  mkfifo -m 600 "$PIPE"
+  exec wob --config <(
+    echo "timeout = 1500"
+    echo "anchor = bottom center"
+    echo "margin = 80"
+    echo "width = 640"
+    echo "height = 56"
+    echo "background_color = 000000CC"
+    echo "border_color = FFFFFFFF"
+    echo "bar_color = FFFFFFFF"
+  ) 0<>"$PIPE"
+fi
+
+# 押し続けたときに、処理がたまらないようにする
+exec 9>"$PIPE.lock"
+flock -n 9 || exit 0
+
+case "$1" in
+  up) wpctl set-mute $SINK 0 && wpctl set-volume -l 1.0 $SINK 5%+ ;;
+  down) wpctl set-mute $SINK 0 && wpctl set-volume $SINK 5%- ;;
+  mute) wpctl set-mute $SINK toggle ;;
+esac || { echo "音の出力先が見つかりません"; exit 1; }
+
+# 例: Volume: 0.45 [MUTED]。消音中は灰色で出す
+read -r _ level muted < <(wpctl get-volume $SINK)
+[ -p "$PIPE" ] || exit 0
+# 読む相手がいなくても止まらないように、読み書き両方で開く
+LC_ALL=C awk -v level="$level" -v muted="$muted" 'BEGIN { printf "%d%s\n", level * 100 + 0.5, muted ? " 000000CC 777777FF 777777FF" : "" }' 1<>"$PIPE"
+EOF
+}
+
 # Wi-Fi につなぐ
 write_wifi() {
   put 755 "$LIB/wifi" <<'EOF'
@@ -1616,7 +1659,6 @@ write_user_files() {
 
   mkdir -p ~/.config/sway ~/.config/wireplumber/wireplumber.conf.d
 
-  # 音量キーには何も割り当てない。開いているページがリモコンのボタンとして使えるように
   cat >~/.config/sway/config <<EOF
 seat seat0 hide_cursor 3000
 
@@ -1630,10 +1672,16 @@ input type:keyboard xkb_options srvrkeys:none
 # 電源ボタン。ページがキーを独り占めしていても効くようにする
 bindsym --inhibited --no-repeat XF86PowerOff exec /usr/local/lib/kiosk/power
 
+# 音量キー。押し続けると続けて変わる
+bindsym --inhibited XF86AudioRaiseVolume exec systemd-cat -t kiosk /usr/local/lib/kiosk/volume up
+bindsym --inhibited XF86AudioLowerVolume exec systemd-cat -t kiosk /usr/local/lib/kiosk/volume down
+bindsym --inhibited --no-repeat XF86AudioMute exec systemd-cat -t kiosk /usr/local/lib/kiosk/volume mute
+exec systemd-cat -t kiosk /usr/local/lib/kiosk/volume show
+
 exec systemd-cat -t kiosk /usr/local/lib/kiosk/browser
 EOF
 
-  # 後からつないだスピーカーやテレビも、最初から最大の音量にする
+  # はじめてつないだスピーカーやテレビは、最大の音量から始める。変えた後の音量は WirePlumber が覚える
   cat >~/.config/wireplumber/wireplumber.conf.d/50-kiosk.conf <<'EOF'
 wireplumber.settings = {
   device.routes.default-sink-volume = 1.0
