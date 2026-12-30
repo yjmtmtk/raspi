@@ -26,17 +26,6 @@ STATE=/var/lib/kiosk
 BEFORE=$STATE/before # キオスクにする前の控え。最初の 1 回だけ取り、undo で使う
 RUN=$STATE/run       # 今回の実行の前の控え。成功したら消す。残っていれば、途中で止まったしるし
 
-# 以前の版が、起動を早くするために止めていたもの。残っていれば、OS の標準の状態に戻す
-STOPPED=(
-  /etc/systemd/system/{systemd-networkd.service,systemd-networkd.socket,systemd-networkd-wait-online.service}
-  /etc/systemd/system/{NetworkManager-wait-online.service,rpi-usb-gadget-ics.service,udisks2.service}
-  /etc/systemd/system/{e2scrub_all.timer,e2scrub_reap.service,man-db.timer,apt-listchanges.timer}
-  /etc/systemd/system/{apt-daily.timer,apt-daily-upgrade.timer}
-)
-
-# 以前の版が置いていたコマンド。いまは kiosk 1 つにまとめたので、残っていれば消す
-OLD_COMMANDS=(/usr/local/bin/kiosk-{tv,status,power,maintenance,url,screen,setup})
-
 # この設定が作るか書き換えるファイルの全部。控えを取るのも戻すのも、この一覧で行う
 FILES=(
   "$URL_FILE"
@@ -50,17 +39,13 @@ FILES=(
   /etc/systemd/system/multi-user.target.wants/kiosk-identity.service
   /etc/systemd/system/kiosk-tv.service
   /etc/systemd/system/multi-user.target.wants/kiosk-tv.service
-  /etc/sysctl.d/99-webrtc-tuning.conf
   /etc/cloud/cloud-init.disabled
-  "${STOPPED[@]}"
   /etc/NetworkManager/conf.d/50-kiosk-wifi.conf
   /etc/chromium/policies/managed/kiosk.json
   /etc/systemd/logind.conf.d/50-kiosk.conf
-  /etc/udev/rules.d/99-disable-remote-power.rules
   /usr/local/bin/kiosk
   "$LIB"/{browser,tv,status,power,maintenance,url,screen,wifi,identity}
   "$SETUP"
-  "${OLD_COMMANDS[@]}"
   "$HOME/.config/sway/config"
   "$HOME/.config/kiosk-screen"
   "$HOME/.config/wireplumber/wireplumber.conf.d/50-kiosk.conf"
@@ -193,7 +178,6 @@ setup() {
   write_identity
   write_user_files "$rotate"
   [ "$self" = "$SETUP" ] || put 755 "$SETUP" <"$self"
-  sudo rm -f "${OLD_COMMANDS[@]}"
 
   step "システム設定" "Changing system settings"
   sudo raspi-config nonint do_boot_behaviour B2 || die "自動ログインを設定できませんでした"
@@ -377,7 +361,6 @@ kiosk wifi        Wi-Fi につなぐ
 kiosk rotate 90   画面の向きを変える (0 = 横 / 90 = 縦 / 180 と 270 は上下が逆)
 kiosk screen      画面の細かさを見る、変える (kiosk screen 4k / fhd)
 kiosk update      最新版に更新する。URL や向きはそのまま
-kiosk clone       microSD を複製する前の準備をして、電源を切る
 kiosk undo        キオスクにする前の状態に戻す
 USAGE
 }
@@ -406,7 +389,6 @@ case "$command" in
     exec bash "$LIB/setup.sh" "$1"
     ;;
   update) update ;;
-  clone) exec "$LIB/identity" clone ;;
   undo) exec bash "$LIB/setup.sh" undo ;;
   "" | help | -h | --help) usage ;;
   *) echo "「$command」という使い方はありません。" >&2; usage >&2; exit 1 ;;
@@ -425,7 +407,6 @@ import json
 import os
 import re
 import select
-import shutil
 import signal
 import socket
 import ssl
@@ -441,7 +422,6 @@ URL_FILE = Path(os.environ.get("KIOSK_URL_FILE", "/boot/firmware/kiosk_url.txt")
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 # 見張りに使う DevTools は、既定のプロファイルでは使えない
 PROFILE = CONFIG / "kiosk-chromium"
-OLD_PROFILE = CONFIG / "chromium"
 
 NETWORK_WAIT = 60  # 起動時にネットワークを待つ上限 (秒)
 CHECK_EVERY = 15  # 見張りの間隔 (秒)
@@ -579,18 +559,6 @@ def set_volume():
 
 
 def prepare_profile():
-    """以前の版で使っていた設定やログイン状態を引き継ぐ (元のものは残す)"""
-    if not PROFILE.exists() and OLD_PROFILE.is_dir():
-        temp = PROFILE.with_name(PROFILE.name + ".tmp")
-        shutil.rmtree(temp, ignore_errors=True)
-        skip = shutil.ignore_patterns("Singleton*", "Cache", "Code Cache", "GPUCache", "*ShaderCache", "Crash Reports")
-        try:
-            shutil.copytree(OLD_PROFILE, temp, symlinks=True, ignore=skip)
-            temp.rename(PROFILE)
-            log("以前の Chromium の設定を引き継ぎました")
-        except (OSError, shutil.Error) as e:
-            log(f"以前の Chromium の設定を引き継げませんでした: {e}")
-            shutil.rmtree(temp, ignore_errors=True)
     PROFILE.mkdir(parents=True, exist_ok=True)
     # 電源断やホスト名の変更で残った鍵があると、Chromium が起動を断る
     for lock in PROFILE.glob("Singleton*"):
@@ -1587,122 +1555,44 @@ EOF
 write_identity() {
   put 755 "$LIB/identity" <<'EOF'
 #!/bin/bash
-# 導入済みの microSD を複製したり、別のラズパイに挿し替えたりしても、端末ごとに違う名前と鍵にする
-#
-# identity          起動のたびに動く。前と違うラズパイなら、名前、SSH の鍵、端末の識別番号を替えて再起動する
-# identity clone    複製の元にする前に使う。この端末の鍵を消して、電源を切る
+# 起動のたびに動く。microSD を複製したり挿し替えたりして、前と違うラズパイで起動したら、
+# 名前、SSH の鍵、端末の識別番号を新しくして、1 回だけ再起動する
 
-DIR=/var/lib/kiosk/identity
-NOW=$DIR/now             # いまの名前と鍵が、どのラズパイのものか (本体の番号)
-SWITCHING=$DIR/switching # 替えている途中のしるし (替える前の番号)。途中で電源が切れたら、次の起動でやり直す
-KEYS=(/etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub /etc/machine-id /var/lib/NetworkManager/secret_key)
-
-# 自動で付いた名前か。自分で付けた名前は変えない
-is_auto() { [ "$1" = raspberrypi ] || [[ $1 =~ ^kiosk-[0-9a-f]{4}([0-9a-f]{2})?$ && -n $2 && $2 == *"${1#kiosk-}" ]]; }
-
-# いまの名前と鍵を、本体の番号ごとに残す。元のラズパイに戻したら、前と同じものを使う
-keep() {
-  local to=$DIR/$1 file
-  rm -rf "$to" "$to.new"
-  mkdir -p "$to.new"
-  for file in "${KEYS[@]}"; do
-    [ ! -f "$file" ] || cp -a --parents "$file" "$to.new"
-  done
-  cat /etc/hostname >"$to.new/name"
-  sync
-  mv -T "$to.new" "$to"
-}
-
-create() {
-  local to=$DIR/$1
-  rm -rf "$to" "$to.new"
-  mkdir -p "$to.new/etc/ssh"
-  ssh-keygen -q -A -f "$to.new" || return
-  tr -d - </proc/sys/kernel/random/uuid >"$to.new/etc/machine-id"
-  chmod 444 "$to.new/etc/machine-id"
-  echo "kiosk-${1: -6}" >"$to.new/name"
-  sync
-  mv -T "$to.new" "$to"
-}
-
-use() {
-  local from=$DIR/$1 name old=raspberrypi file
-  # 途中からのやり直しでは /etc/hostname がもう変わっているかもしれないので、残した方を見る
-  [ "$2" = clone ] || old=$(cat "$DIR/$2/name")
-  if is_auto "$old" "$2"; then
-    name=$(cat "$from/name")
-    # 残してある名前が自分で付けたものなら、別のラズパイでは使わない
-    is_auto "$name" "$1" && [ "$name" != raspberrypi ] || name=kiosk-${1: -6}
-    echo "$name" >/etc/hostname
-    sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$name/" /etc/hosts
-    hostname "$name"
-  fi
-  rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub /var/lib/NetworkManager/secret_key
-  # フォルダごと写すと /etc の権限まで変わるので、1 つずつ写す
-  while read -r file; do
-    cp -a "$from/$file" "/$file" || return
-  done < <(cd "$from" && find . -mindepth 2 -type f -printf '%P\n')
-  [ -s /etc/ssh/ssh_host_ed25519_key ] || return
-  sync
-}
-
-if [ "$(id -u)" -ne 0 ]; then
-  exec sudo "$0" "$@"
-fi
+SEEN=/var/lib/kiosk/serial # 前に起動したラズパイの番号
 umask 077
-me=$(tr -d '\0' 2>/dev/null </proc/device-tree/serial-number)
-[[ $me =~ ^[0-9a-f]{8,}$ ]] || { echo "本体の番号を読めないので、名前と鍵はそのままにします"; exit 0; }
-now=$(cat $NOW 2>/dev/null)
 
-case "${1:-}" in
-  clone)
-    name=$(cat /etc/hostname)
-    echo "この microSD を、複製の元にできる状態にします。"
-    echo "- この端末の SSH の鍵を消します。次に起動したラズパイが、それぞれ新しい鍵を作ります"
-    echo "- Wi-Fi のパスワード、URL、ページのログイン状態は残り、複製した全部に入ります"
-    if ! is_auto "$name" "$me"; then
-      echo "- 名前は、自分で付けた「$name」から、端末ごとの自動の名前 (kiosk-1a2b3c など) に変わります"
-    fi
-    echo "終わると電源が切れます。電源を入れずに microSD を抜いて、複製してください。"
-    read -r -p "続けますか？ [y/N] " answer </dev/tty
-    [[ $answer == [yY]* ]] || { echo "何も変えていません。"; exit 0; }
-    mkdir -p $DIR
-    echo clone >$NOW # 先に書く。途中で止まっても、次の起動で新しい鍵ができる
-    sync
-    echo raspberrypi >/etc/hostname
-    sed -i "s/^127\.0\.1\.1.*/127.0.1.1\traspberrypi/" /etc/hosts
-    find $DIR -mindepth 1 ! -path $NOW -delete
-    rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub
-    sync
-    systemctl poweroff
-    ;;
-  "")
-    [ "$now" != "$me" ] || exit 0
-    mkdir -p $DIR
-    if [ -z "$now" ]; then # 導入して最初の起動。いまの名前と鍵を、このラズパイのものとする
-      echo "$me" >$NOW
-      exit 0
-    fi
-    [ "$now" = clone ] || [ "$(cat $SWITCHING 2>/dev/null)" = "$now" ] || keep "$now" || exit 1
-    [ -d "$DIR/$me" ] || create "$me" || exit 1
-    echo "$now" >$SWITCHING
-    sync
-    use "$me" "$now" || exit 1
-    echo "$me" >$NOW.new
-    sync
-    mv $NOW.new $NOW
-    rm -f $SWITCHING
-    sync
-    [ "$(cat $NOW)" = "$me" ] || exit 1 # 書けていないのに再起動を繰り返さないように
-    echo "前と違うラズパイなので、この端末用の名前と鍵に替えました: $(cat /etc/hostname)"
-    systemctl --no-block reboot
-    sleep 60 # 再起動が始まるまで、ほかのサービスを始めさせない
-    ;;
-  *)
-    sed -n '4,5s/^# //p' "$0"
-    exit 1
-    ;;
-esac
+me=$(tr -d '\0' 2>/dev/null </proc/device-tree/serial-number)
+[[ $me =~ ^[0-9a-f]{8,}$ ]] || { echo "本体の番号を読めないので、何も変えません"; exit 0; }
+before=$(cat $SEEN 2>/dev/null)
+[ "$before" != "$me" ] || exit 0
+
+if [ -n "$before" ]; then # 空なら、導入して最初の起動。番号を控えるだけでよい
+  case "$(cat /etc/hostname)" in
+    # 自分で付けた名前は変えない。途中で電源が切れてやり直すときは、もう新しい名前になっている
+    raspberrypi | "kiosk-${before: -6}" | "kiosk-${me: -6}")
+      echo "kiosk-${me: -6}" >/etc/hostname
+      sed -i "s/^127\.0\.1\.1.*/127.0.1.1\tkiosk-${me: -6}/" /etc/hosts
+      ;;
+  esac
+  rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub /var/lib/NetworkManager/secret_key
+  ssh-keygen -A || exit 1
+  tr -d - </proc/sys/kernel/random/uuid >/etc/machine-id
+  sync
+fi
+
+# 全部済んでから控える。途中で電源が切れたら、次の起動でやり直す
+mkdir -p "${SEEN%/*}"
+echo "$me" >$SEEN.new
+sync
+mv $SEEN.new $SEEN
+sync
+[ "$(cat $SEEN)" = "$me" ] || exit 1 # 書けていないのに再起動を繰り返さないように
+
+if [ -n "$before" ]; then
+  echo "前と違うラズパイなので、名前と鍵を新しくしました: $(cat /etc/hostname)"
+  systemctl --no-block reboot
+  sleep 60 # 再起動が始まるまで、ほかのサービスを始めさせない
+fi
 EOF
   # 名前と鍵を使うものより先に動かす
   put 644 /etc/systemd/system/kiosk-identity.service <<'EOF'
@@ -1775,16 +1665,6 @@ EOF
 }
 
 write_system_files() {
-  # 以前はここで UDP の受け皿を広げていた。標準の大きさで足りるので、残っていれば消す
-  sudo rm -f /etc/sysctl.d/99-webrtc-tuning.conf
-
-  # キオスクにする前から止めてあったものは、そのままにする
-  local file
-  for file in "${STOPPED[@]}"; do
-    # 中身があれば、この設定が置いたものではない
-    exists "$BEFORE/files$file" || sudo test -s "$file" || sudo rm -f "$file"
-  done
-
   # 起動を早くする 3 つ。Pi 5 の実機で測り、効いたものだけを入れている (再起動からページが出るまで 28 秒が 21 秒)
   # 自動ログインは標準だと、ほかのサービスの起動が終わるのを最大 5 秒待つ (Type=idle)
   put 644 /etc/systemd/system/getty@tty1.service.d/kiosk.conf <<'EOF'
@@ -1836,8 +1716,6 @@ HandleHibernateKeyLongPress=ignore
 HandleRebootKey=ignore
 HandleRebootKeyLongPress=ignore
 EOF
-  # 以前はここで、特定のリモコンの電源ボタンだけを止めていた。今はどの機器でも $LIB/power が受けるので、残っていれば消す
-  sudo rm -f /etc/udev/rules.d/99-disable-remote-power.rules
 }
 
 # cmdline.txt のうち、この設定が扱う単語

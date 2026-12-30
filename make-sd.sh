@@ -80,7 +80,6 @@ main() {
   echo
   echo "microSD に書いています..."
   mkdir -p "$card/kiosk-setup"
-  rm -f "$card/kiosk-setup/setup.sh" # 以前の make-sd.sh が書いたもの
   put "$tmp/firstboot.sh" "$card/kiosk-setup/firstboot.sh"
   put "$tmp/settings" "$card/kiosk-setup/settings"
   rm -f "$card/kiosk-log.txt"
