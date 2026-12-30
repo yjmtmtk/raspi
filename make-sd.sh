@@ -53,7 +53,11 @@ main() {
   if load; then
     echo
     echo "前回の設定:"
-    echo "  URL:    $(printf '%s' "$URL" | sed -E 's#^([a-z]+://[^/?#]*).*#\1/...#')"
+    if [ -n "$URL" ]; then
+      echo "  URL:    $(printf '%s' "$URL" | sed -E 's#^([a-z]+://[^/?#]*).*#\1/...#')"
+    else
+      echo "  URL:    なし (microSD の public_html の中のページ)"
+    fi
     echo "  向き:   $ROTATE"
     [ -n "$custom" ] || echo "  Wi-Fi:  ${SSID:-使わない (有線 LAN)}"
     ask again "この設定で書きますか? (Enter = はい / n = 変える)"
@@ -79,7 +83,7 @@ main() {
 
   echo
   echo "microSD に書いています..."
-  mkdir -p "$card/kiosk-setup"
+  mkdir -p "$card/kiosk-setup" "$card/public_html"
   put "$tmp/firstboot.sh" "$card/kiosk-setup/firstboot.sh"
   put "$tmp/settings" "$card/kiosk-setup/settings"
   rm -f "$card/kiosk-log.txt"
@@ -92,7 +96,12 @@ main() {
   put "$tmp/vendor-data" "$card/vendor-data"
   sync
 
-  if [ "$(uname)" = Darwin ]; then
+  if [ -z "$URL" ]; then
+    # ページを置けるように、取り出さずに開いておく
+    [ "$(uname)" != Darwin ] || open "$card/public_html" || true
+    echo "書き終わりました。microSD の public_html に index.html などのページを置いてください。何も置かなければ、使い方のページが出ます。"
+    echo "置いたら、取り出してから抜いてください。ページは、導入した後でも置き換えられます。"
+  elif [ "$(uname)" = Darwin ]; then
     diskutil eject "$card" >/dev/null || die "取り出せませんでした。Finder で取り出してから抜いてください"
     echo "取り出しました。microSD を抜いて大丈夫です。"
   else
@@ -135,7 +144,8 @@ find_card() {
 
 questions() {
   echo
-  ask URL "表示する URL" "$URL"
+  ask URL "表示する URL (microSD の public_html に置いたページを開くなら -)" "${URL:--}"
+  [ "$URL" != - ] || URL=""
   ask ROTATE "画面の向き (横 = 0 / 縦 = 90 / 縦で上下が逆 = 270)" "$ROTATE"
   [ -z "$1" ] || return 0
   choose_wifi
@@ -190,7 +200,6 @@ mac_wifi() {
 
 check() {
   local text="$URL$SSID$WIFI_PASSWORD"
-  [ -n "$URL" ] || die "URL を入れてください"
   case "$ROTATE" in 0 | 90 | 180 | 270) ;; *) die "向きは 0 / 90 / 180 / 270 のどれかです: $ROTATE" ;; esac
   case "$text" in *[[:cntrl:]]*) die "URL か Wi-Fi の設定に、使えない文字が入っています" ;; esac
   if [ -n "$NAME" ] && ! printf '%s' "$NAME" | grep -qE '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'; then

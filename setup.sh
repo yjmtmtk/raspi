@@ -16,7 +16,8 @@
 
 set -Eeuo pipefail
 
-URL_FILE=/boot/firmware/kiosk_url.txt
+URL_FILE=/boot/firmware/kiosk_url.txt # 空なら、PUBLIC の中のページを開く
+PUBLIC=/boot/firmware/public_html # microSD をパソコンに挿しても見える場所
 CMDLINE=/boot/firmware/cmdline.txt
 AUTOLOGIN=/etc/systemd/system/getty@tty1.service.d/autologin.conf
 LIB=/usr/local/lib/kiosk
@@ -43,11 +44,13 @@ FILES=(
   /etc/NetworkManager/conf.d/50-kiosk-wifi.conf
   /etc/chromium/policies/managed/kiosk.json
   /etc/systemd/logind.conf.d/50-kiosk.conf
+  /etc/sudoers.d/kiosk
   /usr/local/bin/kiosk
-  "$LIB"/{browser,tv,status,power,maintenance,url,screen,volume,wifi,identity}
+  "$LIB"/{browser,tv,status,power,maintenance,url,screen,volume,wifi,identity,settings,settings.html,system,welcome.html}
   "$SETUP"
   "$HOME/.config/sway/config"
   "$HOME/.config/kiosk-screen"
+  "$HOME/.config/kiosk-night"
   "$HOME/.config/wireplumber/wireplumber.conf.d/50-kiosk.conf"
   "$HOME/.bash_profile"
 )
@@ -138,9 +141,8 @@ setup() {
   [ -x /usr/bin/chromium ] || [ "$free" -ge 1500 ] ||
     die "SD カードの空きが足りません (残り ${free}MB)。1500MB 以上あけてください"
 
-  if [ -z "$url" ] && [ ! -s "$URL_FILE" ]; then
-    read -r -p "表示するURLを入力してください: " url </dev/tty || true
-    url=${url:-https://example.com}
+  if [ -z "$url" ] && [ ! -e "$URL_FILE" ] && [ -z "${KIOSK_FIRSTBOOT:-}" ]; then
+    read -r -p "表示する URL (空なら、microSD の public_html の中のページ): " url </dev/tty || true
   fi
 
   step "必要なパッケージ (数分かかります)" "Installing packages (takes several minutes)"
@@ -163,7 +165,7 @@ setup() {
   echo "$STATE に保存しました"
 
   step "起動スクリプト" "Installing the kiosk"
-  if [ -n "$url" ]; then
+  if [ -n "$url" ] || [ ! -e "$URL_FILE" ]; then
     echo "$url" | sudo tee "$URL_FILE" >/dev/null
   fi
   write_command
@@ -175,7 +177,9 @@ setup() {
   write_url
   write_screen
   write_volume
+  write_welcome
   write_wifi
+  write_settings
   write_identity
   write_user_files "$rotate"
   [ "$self" = "$SETUP" ] || put 755 "$SETUP" <"$self"
@@ -192,6 +196,7 @@ setup() {
 
   step "片付け" "Cleaning up"
   commit
+  sudo mkdir -p "$PUBLIC"
   # 中身は $SETUP に入ったので、ダウンロードしたものは消す。git で管理しているものは残す
   if [[ $self != "$SETUP" && ${self##*/} == setup*.sh ]] && ! in_git "${self%/*}"; then
     rm -f -- "$self" && echo "$self を消しました (次からは kiosk コマンドを使います)"
@@ -217,6 +222,7 @@ undo() {
   step "片付け"
   commit
   sudo rm -rf "$STATE"
+  [ ! -d "$PUBLIC" ] || sudo rmdir --ignore-fail-on-non-empty "$PUBLIC"
 
   echo
   echo "入れたパッケージは、ほかで使っているかもしれないので残しています。"
@@ -361,7 +367,7 @@ kiosk url         表示する URL を変える
 kiosk wifi        Wi-Fi につなぐ
 kiosk rotate 90   画面の向きを変える (0 = 横 / 90 = 縦 / 180 と 270 は上下が逆)
 kiosk screen      画面の細かさを見る、変える (kiosk screen 4k / fhd)
-kiosk update      最新版に更新する。URL や向きはそのまま
+kiosk update      最新版に更新する。URL や向きはそのまま (kiosk update check は、新しい版があるかを見るだけ)
 kiosk undo        キオスクにする前の状態に戻す
 USAGE
 }
@@ -377,6 +383,9 @@ update() {
   if cmp -s "$tmp/latest.sh" "$LIB/setup.sh"; then
     echo "すでに最新です。"
     exit 0
+  elif [ "${1:-}" = check ]; then
+    echo "新しい版があります。"
+    exit 0
   fi
   bash "$tmp/latest.sh"
 }
@@ -389,7 +398,7 @@ case "$command" in
     [ $# -eq 1 ] || { echo "向きを付けてください。例: kiosk rotate 90 (0 = 横 / 90 = 縦 / 180 と 270 は上下が逆)" >&2; exit 1; }
     exec bash "$LIB/setup.sh" "$1"
     ;;
-  update) update ;;
+  update) update "$@" ;;
   undo) exec bash "$LIB/setup.sh" undo ;;
   "" | help | -h | --help) usage ;;
   *) echo "「$command」という使い方はありません。" >&2; usage >&2; exit 1 ;;
@@ -404,10 +413,12 @@ write_browser() {
 """指定 URL を Chromium の全画面で開き、落ちたり固まったりしたら開き直す (Sway の中で動く)"""
 
 import fcntl
+import http.server
 import json
 import os
 import re
 import select
+import shutil
 import signal
 import socket
 import ssl
@@ -420,9 +431,15 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 URL_FILE = Path(os.environ.get("KIOSK_URL_FILE", "/boot/firmware/kiosk_url.txt"))
+# URL が空のときは、ここに置いたページを自分で配って開く。ほかの機器からは見えない
+PUBLIC = Path(os.environ.get("KIOSK_PUBLIC", "/boot/firmware/public_html"))
+WELCOME = "/usr/local/lib/kiosk/welcome.html"  # index.html がないときに出す、使い方のページ
+PORT = 8080
+LOCAL = f"http://localhost:{PORT}/"
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 # 見張りに使う DevTools は、既定のプロファイルでは使えない
 PROFILE = CONFIG / "kiosk-chromium"
+RESET = CONFIG / "kiosk-reset"  # 設定ページの「出荷時の状態に戻す」が置く。ログイン状態などを消してから始める
 
 NETWORK_WAIT = 60  # 起動時にネットワークを待つ上限 (秒)
 CHECK_EVERY = 15  # 見張りの間隔 (秒)
@@ -512,10 +529,11 @@ def local_ip():
 
 def read_url():
     try:
-        url = "".join(URL_FILE.read_text(errors="replace").split())
+        url = "".join(URL_FILE.read_text("utf-8-sig", "replace").split())  # メモ帳などが先頭に付ける印は読み飛ばす
     except OSError:
         url = ""
-    url = url or "https://example.com"
+    if not url:
+        return LOCAL
     return url if re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", url) and not re.match(r"[^/]+:\d", url) else "https://" + url
 
 
@@ -534,7 +552,7 @@ def wait_for_site():
     reason = ""
     while time.monotonic() < deadline:
         url = read_url()  # 待っている間に kiosk url で変わることがある
-        if not url.startswith(("http://", "https://")):
+        if url == LOCAL or not url.startswith(("http://", "https://")):
             return
         try:
             parts = urlsplit(url)
@@ -549,6 +567,91 @@ def wait_for_site():
     log(f"サイトにつながらないまま開きます: {reason}")
 
 
+class Pages(http.server.SimpleHTTPRequestHandler):
+    """PUBLIC の中身を返す。標準のものに、動画の頭出しに要る「途中から」(Range) を足している"""
+
+    protocol_version = "HTTP/1.1"
+    left = None  # 途中から送るときの、残りの大きさ
+
+    def __init__(self, *args):
+        super().__init__(*args, directory=str(PUBLIC))
+
+    def end_headers(self):
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "no-store")  # 差し替えたファイルが、必ず次から出るように
+        super().end_headers()
+
+    def send_head(self):
+        self.left = None
+        path = self.translate_path(self.path)
+        wanted = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+        if not wanted or wanted[0] == "bytes=-" or not os.path.isfile(path):
+            return super().send_head()
+        file = open(path, "rb")
+        size = os.fstat(file.fileno()).st_size
+        if wanted[1]:
+            first, last = int(wanted[1]), min(int(wanted[2] or size), size - 1)
+        else:  # 最後の何バイト
+            first, last = max(size - int(wanted[2]), 0), size - 1
+        if first > last:
+            file.close()
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return None
+        file.seek(first)
+        self.left = last - first + 1
+        self.send_response(206)
+        self.send_header("Content-Type", self.guess_type(path))
+        self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+        self.send_header("Content-Length", str(self.left))
+        self.end_headers()
+        return file
+
+    def copyfile(self, source, outputfile):
+        if self.left is None:
+            return super().copyfile(source, outputfile)
+        while self.left > 0 and (data := source.read(min(self.left, 256 * 1024))):
+            outputfile.write(data)
+            self.left -= len(data)
+
+    def translate_path(self, path):
+        found = super().translate_path(path)
+        if Path(found) == PUBLIC and not any(Path(found, name).is_file() for name in self.index_pages):
+            return WELCOME
+        return found
+
+    def guess_type(self, path):
+        kind = super().guess_type(path)
+        return kind + "; charset=utf-8" if kind.startswith("text/") else kind
+
+    def list_directory(self, path):
+        self.send_error(404)
+
+    def log_message(self, *args):
+        pass
+
+
+class PageServer(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        pass  # 動画の途中でブラウザが読むのをやめるのは、ふつうのこと
+
+
+server = None
+
+
+def serve_pages():
+    global server
+    if server is None:
+        try:
+            server = PageServer(("127.0.0.1", PORT), Pages)
+        except OSError as e:
+            log(f"public_html を配れません: {e}")
+            return
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
 def unmute():
     """音の準備ができしだい、消音を解く。音量は、前に電源を切ったときのまま"""
     for _ in range(60):
@@ -559,6 +662,9 @@ def unmute():
 
 
 def prepare_profile():
+    if RESET.exists():
+        shutil.rmtree(PROFILE, ignore_errors=True)
+        RESET.unlink()
     PROFILE.mkdir(parents=True, exist_ok=True)
     # 電源断やホスト名の変更で残った鍵があると、Chromium が起動を断る
     for lock in PROFILE.glob("Singleton*"):
@@ -570,7 +676,7 @@ class Gone(Exception):
 
 
 class Browser:
-    def __init__(self, url):
+    def __init__(self, url, profile=PROFILE):
         to_child, self.tx = self._pipe()
         self.rx, from_child = self._pipe()
 
@@ -581,7 +687,7 @@ class Browser:
 
         self.proc = subprocess.Popen(
             [os.environ.get("KIOSK_CHROMIUM", "/usr/bin/chromium"), *FLAGS]
-            + [f"--user-data-dir={PROFILE}", "--remote-debugging-pipe", f"--app={url}"],
+            + [f"--user-data-dir={profile}", "--remote-debugging-pipe", f"--app={url}"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -761,6 +867,8 @@ def main():
     while sway_alive():
         started = time.monotonic()
         home = read_url()  # kiosk url で変わっていれば、新しい方を開く
+        if home == LOCAL:
+            serve_pages()
         browser = Browser(with_ip(home))
         try:
             reason = watch(browser, home)
@@ -854,7 +962,11 @@ if command -v vcgencmd >/dev/null; then
   fi
 fi
 # 招待リンクのような秘密を含むことがあるので、サイトの名前だけを出す
-echo "サイト:   $(sed -E 's#^([a-z]+://)([^/?\#]*@)?([^/?\#]+).*#\1\3#' /boot/firmware/kiosk_url.txt 2>/dev/null | head -n1)"
+if grep -q '[^[:space:]]' /boot/firmware/kiosk_url.txt 2>/dev/null; then
+  echo "サイト:   $(sed -E 's#^([a-z]+://)([^/?\#]*@)?([^/?\#]+).*#\1\3#' /boot/firmware/kiosk_url.txt 2>/dev/null | head -n1)"
+else
+  echo "サイト:   microSD の public_html (http://localhost:8080/)"
+fi
 echo "ブラウザ: $(pgrep -f -- '--remote-debugging-pipe' >/dev/null && echo 動いています || echo 動いていません)"
 # 起動してから、読み取りが間に合わずに捨てた UDP の数。通話の後に増えていたら、受け皿が足りていない
 dropped=$(cat /proc/net/snmp /proc/net/snmp6 2>/dev/null | awk '
@@ -1067,9 +1179,10 @@ write_url() {
 #!/bin/bash
 # kiosk url              今の URL を見て、新しい URL を入れる
 # kiosk url "https://…"  すぐに変える
+# kiosk url -            空にして、microSD の public_html の中のページを開く
 
 FILE=/boot/firmware/kiosk_url.txt
-BROWSER='^/usr/lib/chromium/chromium .*--remote-debugging-pipe'
+BROWSER='^/usr/lib/chromium/chromium .*--user-data-dir=[^ ]*/kiosk-chromium ' # 設定ページのものは閉じない
 
 die() { echo "変えませんでした: $*" >&2; exit 1; }
 
@@ -1078,9 +1191,11 @@ if [ $# -gt 1 ]; then
 elif [ $# -eq 1 ]; then
   url=$1
 else
-  echo "今の URL: $(cat "$FILE" 2>/dev/null)"
-  read -r -p "新しい URL (変えないなら Enter だけ): " url
+  now=$(cat "$FILE" 2>/dev/null)
+  echo "今の URL: ${now:-なし (microSD の public_html の中のページを開いています)}"
+  read -r -p "新しい URL (変えないなら Enter だけ、public_html を開くなら -): " url
 fi
+[ $# -eq 0 ] || [ -n "$url" ] || url=-
 
 # 前後の空白と、一緒に貼り付けた引用符を取る
 url=$(printf '%s' "$url" | sed -E "s/^[[:space:]\"']+//; s/[[:space:]\"']+\$//")
@@ -1088,17 +1203,21 @@ if [ -z "$url" ]; then
   echo "変えていません。"
   exit 0
 fi
-[[ $url != *[[:space:]]* ]] || die "URL に空白が入っています"
-if [[ $url =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(:[0-9]+)?([/?#].*)?$ ]]; then
-  url="https://$url"
+if [ "$url" = - ]; then
+  url=""
+else
+  [[ $url != *[[:space:]]* ]] || die "URL に空白が入っています"
+  if [[ $url =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(:[0-9]+)?([/?#].*)?$ ]]; then
+    url="https://$url"
+  fi
+  [[ $url =~ ^(https?://[^/?#]+|file:///.) ]] || die "https:// か http:// で始まる URL を入れてください"
 fi
-[[ $url =~ ^(https?://[^/?#]+|file:///.) ]] || die "https:// か http:// で始まる URL を入れてください"
 
 # 途中で電源が切れても空にならないよう、書き終えてから入れ替える
 echo "$url" | sudo tee "$FILE.new" >/dev/null || die "保存できませんでした"
 sudo mv "$FILE.new" "$FILE" || die "保存できませんでした"
 sync
-echo "変えました: $url"
+echo "変えました: ${url:-microSD の public_html の中のページ}"
 
 # ブラウザを閉じると、見張りが新しい URL で開き直す
 if sudo pkill -TERM -f -- "$BROWSER"; then
@@ -1120,6 +1239,7 @@ write_screen() {
 kiosk screen        いまの画面の大きさと倍率を見る
 kiosk screen fhd    フル HD で出す (標準)。出せない画面には、その画面の大きさに縮めて出す
 kiosk screen 4k     4K の画面には 4K の細かさで出す。4K でない画面では fhd と同じ
+kiosk screen zoom 125    文字や絵を 125% の大きさにする (50 から 300。標準は 100)。その分、ページに入る量は減る
 """
 
 import ctypes
@@ -1193,9 +1313,18 @@ def pick(modes, real, choice):
     return best(WIDTH, HEIGHT, known) or max(known, key=lambda m: (known[m], m[0] * m[1], -abs(m[2] - 60000)))
 
 
-def scale_for(width, height):
+def scale_for(width, height, zoom):
     """ページに 1920x1080 以上が入る、いちばん大きい倍率。Sway が扱える 1/120 きざみにする"""
-    return math.floor(min(width / WIDTH, height / HEIGHT) * 120 + 1e-6) / 120
+    return math.floor(min(width / WIDTH, height / HEIGHT) * zoom / 100 * 120 + 1e-6) / 120
+
+
+def read_choice():
+    """選んである (細かさ, 文字の大きさ)"""
+    try:
+        size, zoom = (CHOICE.read_text().split() + ["100"])[:2]
+        return size, int(zoom)
+    except (OSError, ValueError):
+        return "fhd", 100
 
 
 def sway(*args):
@@ -1213,17 +1342,14 @@ tried = {}
 
 
 def adjust():
-    try:
-        choice = CHOICE.read_text().strip()
-    except OSError:
-        choice = "fhd"
+    choice, zoom = read_choice()
     for output in outputs():
         name, now = output["name"], output["current_mode"]
         modes = [(m["width"], m["height"], m["refresh"]) for m in output["modes"]]
         mode = pick(modes, real_modes(name), choice)
         if mode is None:
             continue
-        scale = scale_for(*mode[:2])
+        scale = scale_for(*mode[:2], zoom)
         if (now["width"], now["height"], now["refresh"]) == mode and abs(output["scale"] - scale) < 0.001:
             tried.pop(name, None)
             continue
@@ -1255,7 +1381,11 @@ match sys.argv[1:]:
     case []:
         show()
     case ["4k" | "fhd" as choice]:
-        CHOICE.write_text(choice + "\n")
+        CHOICE.write_text(f"{choice} {read_choice()[1]}\n")
+        adjust()
+        show()
+    case ["zoom", percent] if percent.isdecimal() and 50 <= int(percent) <= 300:
+        CHOICE.write_text(f"{read_choice()[0]} {int(percent)}\n")
         adjust()
         show()
     case ["watch"]:  # Sway から動かす。画面をつなぎ替えたら合わせ直す
@@ -1311,6 +1441,83 @@ LC_ALL=C awk -v level="$level" -v muted="$muted" 'BEGIN { printf "%d%s\n", level
 EOF
 }
 
+# URL も public_html の中も空のときに出る、使い方のページ。受け取った人がテレビで読むので、大きな字で 1 画面に収める
+write_welcome() {
+  put 644 "$LIB/welcome.html" <<'EOF'
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>はじめに</title>
+<style>
+  * { box-sizing: border-box; margin: 0 }
+  body {
+    min-height: 100vh; padding: 5vmin 6vmin; display: flex; flex-direction: column; justify-content: center; gap: 3.5vmin;
+    background: #10151c; color: #e8ecf1; font: 2.6vmin/1.65 sans-serif
+  }
+  header { display: flex; justify-content: space-between; align-items: center }
+  h1 { font-size: 5vmin; line-height: 1.35 }
+  header p { color: #a9b4c2; font-size: 2.9vmin; margin-top: .8vmin }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 3vmin }
+  @media (orientation: portrait) { main { grid-template-columns: 1fr } }
+  section { background: #1b232e; border-radius: 1.6vmin; padding: 2.6vmin 3.2vmin }
+  h2 { font-size: 3.3vmin; margin-bottom: 1vmin; color: #ffd479 }
+  ol, ul { padding-left: 1.4em }
+  code { font: 1em monospace; color: #9fe0ff }
+  figure { flex: none; text-align: center; color: #a9b4c2; font-size: 2.2vmin }
+  .qr { display: block; width: 14vmin; margin: 0 auto .6vmin; border-radius: .8vmin }
+</style>
+
+<header>
+  <div>
+    <h1>このラズパイの使い方</h1>
+    <p>電源を入れると、決めたページを全画面で開きます。<br>まだ何も決めていないので、この説明が出ています。</p>
+  </div>
+  <figure>
+    <svg class="qr" viewBox="0 0 33 33" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h33v33h-33z"/><path d="M2 2h7v1h-7zM10 2h1v1h-1zM13 2h5v1h-5zM21 2h2v1h-2zM24 2h7v1h-7zM2 3h1v1h-1zM8 3h1v1h-1zM10 3h1v1h-1zM12 3h2v1h-2zM15 3h1v1h-1zM18 3h3v1h-3zM24 3h1v1h-1zM30 3h1v1h-1zM2 4h1v1h-1zM4 4h3v1h-3zM8 4h1v1h-1zM11 4h1v1h-1zM14 4h1v1h-1zM18 4h1v1h-1zM21 4h2v1h-2zM24 4h1v1h-1zM26 4h3v1h-3zM30 4h1v1h-1zM2 5h1v1h-1zM4 5h3v1h-3zM8 5h1v1h-1zM10 5h1v1h-1zM16 5h2v1h-2zM19 5h1v1h-1zM21 5h1v1h-1zM24 5h1v1h-1zM26 5h3v1h-3zM30 5h1v1h-1zM2 6h1v1h-1zM4 6h3v1h-3zM8 6h1v1h-1zM11 6h4v1h-4zM16 6h1v1h-1zM18 6h1v1h-1zM21 6h1v1h-1zM24 6h1v1h-1zM26 6h3v1h-3zM30 6h1v1h-1zM2 7h1v1h-1zM8 7h1v1h-1zM11 7h3v1h-3zM15 7h1v1h-1zM17 7h2v1h-2zM20 7h2v1h-2zM24 7h1v1h-1zM30 7h1v1h-1zM2 8h7v1h-7zM10 8h1v1h-1zM12 8h1v1h-1zM14 8h1v1h-1zM16 8h1v1h-1zM18 8h1v1h-1zM20 8h1v1h-1zM22 8h1v1h-1zM24 8h7v1h-7zM10 9h1v1h-1zM12 9h3v1h-3zM17 9h6v1h-6zM2 10h1v1h-1zM4 10h2v1h-2zM7 10h3v1h-3zM11 10h5v1h-5zM17 10h1v1h-1zM19 10h2v1h-2zM24 10h1v1h-1zM27 10h1v1h-1zM29 10h2v1h-2zM5 11h1v1h-1zM7 11h1v1h-1zM9 11h3v1h-3zM13 11h5v1h-5zM21 11h2v1h-2zM24 11h3v1h-3zM30 11h1v1h-1zM3 12h2v1h-2zM6 12h3v1h-3zM10 12h1v1h-1zM12 12h1v1h-1zM15 12h1v1h-1zM18 12h3v1h-3zM23 12h1v1h-1zM25 12h1v1h-1zM28 12h2v1h-2zM2 13h2v1h-2zM12 13h3v1h-3zM18 13h1v1h-1zM21 13h1v1h-1zM23 13h2v1h-2zM26 13h1v1h-1zM30 13h1v1h-1zM3 14h6v1h-6zM10 14h1v1h-1zM12 14h1v1h-1zM16 14h2v1h-2zM19 14h1v1h-1zM21 14h2v1h-2zM27 14h2v1h-2zM2 15h4v1h-4zM11 15h1v1h-1zM13 15h2v1h-2zM16 15h1v1h-1zM18 15h1v1h-1zM21 15h1v1h-1zM24 15h1v1h-1zM28 15h3v1h-3zM2 16h3v1h-3zM7 16h4v1h-4zM13 16h1v1h-1zM15 16h1v1h-1zM17 16h3v1h-3zM21 16h2v1h-2zM24 16h1v1h-1zM28 16h3v1h-3zM3 17h4v1h-4zM9 17h2v1h-2zM16 17h1v1h-1zM18 17h1v1h-1zM21 17h6v1h-6zM29 17h1v1h-1zM5 18h1v1h-1zM7 18h2v1h-2zM16 18h2v1h-2zM21 18h2v1h-2zM26 18h2v1h-2zM29 18h1v1h-1zM3 19h3v1h-3zM7 19h1v1h-1zM9 19h1v1h-1zM11 19h3v1h-3zM16 19h1v1h-1zM18 19h2v1h-2zM25 19h1v1h-1zM27 19h3v1h-3zM2 20h1v1h-1zM4 20h1v1h-1zM6 20h1v1h-1zM8 20h2v1h-2zM12 20h1v1h-1zM15 20h5v1h-5zM22 20h1v1h-1zM24 20h3v1h-3zM28 20h1v1h-1zM4 21h1v1h-1zM7 21h1v1h-1zM9 21h2v1h-2zM15 21h2v1h-2zM19 21h2v1h-2zM24 21h3v1h-3zM28 21h1v1h-1zM3 22h1v1h-1zM5 22h6v1h-6zM12 22h1v1h-1zM14 22h7v1h-7zM22 22h7v1h-7zM10 23h2v1h-2zM13 23h1v1h-1zM18 23h1v1h-1zM22 23h1v1h-1zM26 23h5v1h-5zM2 24h7v1h-7zM10 24h3v1h-3zM16 24h1v1h-1zM21 24h2v1h-2zM24 24h1v1h-1zM26 24h2v1h-2zM29 24h1v1h-1zM2 25h1v1h-1zM8 25h1v1h-1zM10 25h2v1h-2zM15 25h2v1h-2zM18 25h1v1h-1zM22 25h1v1h-1zM26 25h2v1h-2zM30 25h1v1h-1zM2 26h1v1h-1zM4 26h3v1h-3zM8 26h1v1h-1zM11 26h4v1h-4zM17 26h3v1h-3zM22 26h5v1h-5zM28 26h2v1h-2zM2 27h1v1h-1zM4 27h3v1h-3zM8 27h1v1h-1zM10 27h1v1h-1zM12 27h4v1h-4zM17 27h3v1h-3zM21 27h1v1h-1zM23 27h1v1h-1zM25 27h3v1h-3zM30 27h1v1h-1zM2 28h1v1h-1zM4 28h3v1h-3zM8 28h1v1h-1zM10 28h1v1h-1zM14 28h2v1h-2zM22 28h1v1h-1zM25 28h1v1h-1zM28 28h1v1h-1zM30 28h1v1h-1zM2 29h1v1h-1zM8 29h1v1h-1zM12 29h2v1h-2zM22 29h2v1h-2zM25 29h1v1h-1zM27 29h1v1h-1zM29 29h1v1h-1zM2 30h7v1h-7zM10 30h1v1h-1zM12 30h1v1h-1zM14 30h1v1h-1zM18 30h1v1h-1zM20 30h5v1h-5zM29 30h1v1h-1z"/></svg>
+    <figcaption>くわしい説明</figcaption>
+  </figure>
+</header>
+
+<main>
+  <section>
+    <h2>自分のページを出す</h2>
+    <ol>
+      <li>電源を切り、microSD をパソコンに挿す
+      <li><code>bootfs</code> の <code>public_html</code> に、自分の <code>index.html</code> を置く
+      <li>microSD を戻して、電源を入れる
+    </ol>
+  </section>
+  <section>
+    <h2>Web サイトを開く</h2>
+    <ol>
+      <li>電源を切り、microSD をパソコンに挿す
+      <li><code>bootfs</code> の <code>kiosk_url.txt</code> に、URL を 1 行だけ書く。空に戻すと <code>public_html</code> を開く
+      <li>microSD を戻して、電源を入れる
+    </ol>
+  </section>
+  <section>
+    <h2>Wi-Fi につなぐ</h2>
+    <ol>
+      <li>リモコンの「戻る」か、キーボードの <code>Esc</code> を、2 秒以内に 5 回押す
+      <li>設定の画面で「Wi-Fi」を選ぶ
+      <li>矢印と決定でパスワードを入れる
+    </ol>
+    <p>有線 LAN は、挿すだけで使えます。</p>
+  </section>
+  <section>
+    <h2>リモコンと電源</h2>
+    <ul>
+      <li>電源ボタンを短く押すと、切るかどうかを聞く
+      <li>1.5 秒押し続けると、聞かずに切れる
+      <li>音量キーで、音の大きさが変わる
+      <li>「戻る」を続けて 5 回押すと、設定の画面が出る。URL、向き、音量なども変えられる
+    </ul>
+  </section>
+</main>
+EOF
+}
+
 # Wi-Fi につなぐ
 write_wifi() {
   put 755 "$LIB/wifi" <<'EOF'
@@ -1318,6 +1525,7 @@ write_wifi() {
 """Wi-Fi を番号で選んでつなぐ。つながらなければ、元の Wi-Fi に戻す
 
 つなぎ替えると SSH が切れることがあるので、つなぐところは裏で最後まで続ける (wifi apply)
+設定ページ (settings) からは wifi list、wifi join、wifi forget で使い、JSON でやり取りする
 """
 
 import json
@@ -1417,7 +1625,7 @@ def profile(name, ssid, security, password, hidden):
         return value.replace("\\", "\\\\").replace(" ", "\\s")
 
     text = f"""[connection]
-id={quote(ssid)}
+id={quote(re.sub(r"[\x00-\x1f]", "?", ssid))}
 uuid={name}
 type=wifi
 
@@ -1516,16 +1724,80 @@ def choose(found, known):
             return list(found)[int(answer) - 1]
 
 
+def busy():
+    return subprocess.run(["systemctl", "is-active", "-q", "kiosk-wifi"]).returncode == 0
+
+
+def country_is_set():
+    return subprocess.run(["raspi-config", "nonint", "get_wifi_country"], capture_output=True).returncode == 0
+
+
+def set_country(country):
+    subprocess.run(["raspi-config", "nonint", "do_wifi_country", country], capture_output=True)
+
+
+def security_of(kinds):
+    """nmcli が出す暗号の種類 (例: WPA2 WPA3) から、つなぎ方を決める"""
+    return "eap" if "802.1X" in kinds else "" if not kinds else "sae" if kinds == ["WPA3"] else "wpa-psk"
+
+
+def start(dev, name, ssid, text):
+    """裏でつなぎ始める"""
+    REQUEST.touch(mode=0o600)
+    REQUEST.write_text(json.dumps({"device": dev, "uuid": name, "ssid": ssid, "profile": text}))
+    subprocess.run(["systemd-run", "--quiet", "--collect", "--unit=kiosk-wifi", os.path.realpath(__file__), "apply"], check=True)
+
+
+def finished():
+    """終わるまで待つ。結果を残さずに止まったら False"""
+    while not RESULT.exists():
+        if not busy() and not RESULT.exists():
+            return False
+        time.sleep(0.5)
+    return True
+
+
+def page_list():
+    if not country_is_set():
+        set_country("JP")
+    nmcli("radio", "wifi", "on")
+    known = saved()
+    names = {"": "open", "wpa-psk": "psk", "sae": "sae", "eap": "eap"}
+    return {"networks": [{"ssid": ssid, "signal": signal, "used": used, "saved": ssid in known, "kind": names[security_of(kinds.split())]}
+                         for ssid, (signal, kinds, used) in scan(device()).items()]}
+
+
+def page_join(want):
+    ssid, password = want["ssid"], want["password"]
+    security = {"open": "", "psk": "wpa-psk", "sae": "sae"}[want["kind"]]
+    if not 1 <= len(ssid.encode()) <= 32 or re.search(r"[^ -~]", password or ""):
+        return {"error": "使えない文字が入っています"}
+    if busy():
+        return {"error": "いま、つなぎ替えている途中です。1 分ほど待ってからやり直してください"}
+    RUN.mkdir(exist_ok=True)
+    RESULT.unlink(missing_ok=True)
+    if password is None:
+        name, text = saved()[ssid][0], ""
+    else:
+        name = str(uuid.uuid4())
+        text = profile(name, ssid, security, password, want["hidden"])
+    start(device(), name, ssid, text)
+    if not finished():
+        return {"error": "途中で止まりました。もう一度やり直してください"}
+    result = json.loads(RESULT.read_text())
+    RESULT.unlink()
+    return result
+
+
 def main():
-    if subprocess.run(["systemctl", "is-active", "-q", "kiosk-wifi"]).returncode == 0:
+    if busy():
         sys.exit(t("いま、つなぎ替えている途中です。1 分ほど待ってからやり直してください。", "Already connecting. Try again in a minute."))
     RUN.mkdir(exist_ok=True)
     if RESULT.exists():  # 前回、途中で SSH が切れて見られなかった結果
         print(t("前回の結果: ", "Last time: "), end="")
         report()
-    if subprocess.run(["raspi-config", "nonint", "get_wifi_country"], capture_output=True).returncode != 0:
-        country = ask(t("Wi-Fi を使う国 (日本なら Enter だけ): ", "Country code (Enter = JP): ")).strip().upper() or "JP"
-        subprocess.run(["raspi-config", "nonint", "do_wifi_country", country], capture_output=True)
+    if not country_is_set():
+        set_country(ask(t("Wi-Fi を使う国 (日本なら Enter だけ): ", "Country code (Enter = JP): ")).strip().upper() or "JP")
     nmcli("radio", "wifi", "on")
     dev = device()
     print(t("Wi-Fi を探しています...", "Looking for Wi-Fi..."))
@@ -1534,16 +1806,12 @@ def main():
     ssid = choose(found, known)
 
     far = ssid not in found
-    kinds = found.get(ssid, (0, "WPA2", False))[1].split()
-    if "802.1X" in kinds:
+    security = security_of(found.get(ssid, (0, "WPA2", False))[1].split())
+    if security == "eap":
         sys.exit(t("会社や学校向けの Wi-Fi (ユーザー名を入れるもの) には、ここではつなげません。sudo nmtui を使ってください。",
                    "This Wi-Fi needs a user name. Use sudo nmtui instead."))
     known = known.get(ssid)
-    if not kinds:
-        security, password = "", ""
-    else:
-        security = "sae" if kinds == ["WPA3"] else "wpa-psk"
-        password = ask_password(known, security)
+    password = ask_password(known, security) if security else ""
     if password is None:
         name, text = known[0], ""
     else:
@@ -1562,8 +1830,6 @@ def main():
             print(t(f"「{ssid}」を登録しました。", f"Saved {ssid}."))
             return
 
-    REQUEST.touch(mode=0o600)
-    REQUEST.write_text(json.dumps({"device": dev, "uuid": name, "ssid": ssid, "profile": text}))
     signal.signal(signal.SIGHUP, signal.SIG_IGN)  # ここで SSH が切れても、裏の仕事は必ず始める
     try:
         print(t(f"「{ssid}」につないでいます (最長で数分)...", f"Connecting to {ssid} (up to a few minutes)..."))
@@ -1573,12 +1839,10 @@ def main():
         sys.stdout.flush()
     except OSError:
         pass
-    subprocess.run(["systemd-run", "--quiet", "--collect", "--unit=kiosk-wifi", os.path.realpath(__file__), "apply"], check=True)
+    start(dev, name, ssid, text)
     signal.signal(signal.SIGHUP, signal.SIG_DFL)
-    while not RESULT.exists():
-        if subprocess.run(["systemctl", "is-active", "-q", "kiosk-wifi"]).returncode != 0 and not RESULT.exists():
-            sys.exit(t("途中で止まりました。もう一度やり直してください。", "It stopped unexpectedly. Please try again."))
-        time.sleep(0.5)
+    if not finished():
+        sys.exit(t("途中で止まりました。もう一度やり直してください。", "It stopped unexpectedly. Please try again."))
     if not report():
         sys.exit(1)
 
@@ -1587,10 +1851,817 @@ if os.geteuid() != 0:
     os.execvp("sudo", ["sudo", os.path.realpath(__file__), *sys.argv[1:]])
 if sys.argv[1:] == ["apply"]:
     apply()
+elif sys.argv[1:] == ["list"]:
+    print(json.dumps(page_list()))
+elif sys.argv[1:] == ["join"]:
+    print(json.dumps(page_join(json.load(sys.stdin))))
+elif sys.argv[1:] == ["forget"]:
+    for numbers in saved().values():
+        for number in numbers:
+            nmcli("connection", "delete", "uuid", number)
+    print(json.dumps({"error": "登録した Wi-Fi を消せませんでした"} if saved() else {}))
 elif sys.argv[1:]:
     sys.exit("kiosk wifi だけで使います")
 else:
     main()
+EOF
+}
+
+# テレビの画面で使う設定ページ。「戻る」を 5 回続けて押すと開く
+write_settings() {
+  put 755 "$LIB/settings" <<'EOF'
+#!/usr/bin/python3 -I
+"""テレビの画面で使う設定ページ。リモコンの矢印と決定だけで操作できる
+
+settings open     開いて、閉じられるまで動く (Ctrl+Alt+S)
+settings watch    キーを見張り、「戻る」か Esc が 2 秒以内に 5 回押されたら開く。
+                  決めた時刻に画面を消すのも、ここで行う。Sway から動かし続ける
+
+設定を変える窓口はネットワークに出さない。このページを開いた Chromium とだけ、パイプで直接やり取りするので、
+ほかの機器からも、キオスクで表示しているページからも使えない
+"""
+
+import fcntl
+import glob
+import json
+import os
+import queue
+import re
+import select
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+from urllib.parse import urlsplit
+
+LIB = "/usr/local/lib/kiosk"
+PAGE = f"file://{LIB}/settings.html"
+RUN = Path(os.environ["XDG_RUNTIME_DIR"])
+LOCK = RUN / "kiosk-settings.lock"
+UPDATE = RUN / "kiosk-update.log"
+SWAY = Path.home() / ".config/sway/config"
+NIGHT = Path.home() / ".config/kiosk-night"  # 画面を消す時刻とつける時刻。例: 22:00 07:00
+RESET = Path.home() / ".config/kiosk-reset"  # 次の起動で、ページのログイン状態を消すしるし
+
+PRESSES, WITHIN = 5, 2  # 「戻る」を押す回数と、その間の長さ (秒)
+BACK = (1, 158)  # KEY_ESC と KEY_BACK
+EV_KEY = 1
+EVENT = struct.Struct("llHHi")
+KEEP_WITHIN = 15  # 画面を変えた後、この秒数のうちに選ばれなければ元に戻す
+AWAKE = 600  # 画面を消す時間でも、キーを押したらこの秒数はつけておく
+
+
+def run(*args, text=None, wait=60):
+    return subprocess.run(args, input=text, capture_output=True, text=True, timeout=wait,
+                          env={**os.environ, "LC_ALL": "C.UTF-8"})
+
+
+def wifi(command, want=None, wait=60):
+    done = run("sudo", "-n", f"{LIB}/wifi", command, text=json.dumps(want), wait=wait)
+    try:
+        return json.loads(done.stdout)
+    except ValueError:
+        return {"error": "Wi-Fi の設定を動かせませんでした"}
+
+
+def volume(way=""):
+    if way in ("up", "down"):
+        run(f"{LIB}/volume", way)
+    words = run("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@").stdout.split()  # 例: Volume: 0.45 [MUTED]
+    return {"level": round(float(words[1]) * 100) if len(words) > 1 else None, "muted": len(words) > 2}
+
+
+def network():
+    """いまのつながり方"""
+    for row in run("nmcli", "-t", "-e", "no", "-f", "IN-USE,SIGNAL,SSID", "device", "wifi", "list", "--rescan", "no").stdout.splitlines():
+        used, signal_, ssid = (row.split(":", 2) + ["", ""])[:3]
+        if used == "*":
+            return f"{ssid}（電波 {signal_}%）"
+    kinds = run("nmcli", "-t", "-f", "TYPE,STATE", "device").stdout.splitlines()
+    return "有線 LAN" if "ethernet:connected" in kinds else "つながっていません"
+
+
+def night():
+    """画面を消す時刻とつける時刻。使わないなら None"""
+    try:
+        off, on = re.fullmatch(r"(\d\d:\d\d) (\d\d:\d\d)", NIGHT.read_text().strip()).groups()
+        return [off, on]
+    except (OSError, AttributeError):
+        return None
+
+
+def set_night(times):
+    if times:
+        NIGHT.write_text(" ".join(times) + "\n")
+    else:
+        NIGHT.unlink(missing_ok=True)
+    return {}
+
+
+def rotation():
+    found = re.search(r"^output \* .* transform (\d+)", SWAY.read_text(), re.M)
+    return found[1] if found else "0"
+
+
+def screen_choice():
+    try:
+        size, zoom = ((Path.home() / ".config/kiosk-screen").read_text().split() + ["100"])[:2]
+    except (OSError, ValueError):
+        size, zoom = "fhd", "100"
+    return size, zoom
+
+
+def status():
+    url = browser.read_url()
+    disk = shutil.disk_usage("/")
+    installed = time.localtime(os.path.getmtime(f"{LIB}/setup.sh"))
+    chromium = run("dpkg-query", "-W", "-f", "${Version}", "chromium").stdout.split(".")[0]
+    return {
+        # 招待リンクのような秘密を含むことがあるので、サイトの名前だけを出す
+        "site": "microSD の中のページ" if url == browser.LOCAL else urlsplit(url).hostname or "file",
+        "volume": volume(),
+        "rotate": rotation(),
+        "size": screen_choice()[0],
+        "zoom": screen_choice()[1],
+        "night": night(),
+        "ssh": run("systemctl", "is-active", "ssh").stdout.strip() == "active",
+        "info": [
+            ["名前", f"{os.uname().nodename}.local"],
+            ["ネットワーク", network()],
+            ["IP アドレス", browser.local_ip() or "なし"],
+            ["microSD の空き", f"{disk.free / 1e9:.0f} GB / {disk.total / 1e9:.0f} GB"],
+            ["バージョン", f"{time.strftime('%Y-%m-%d', installed)} に導入 / Chromium {chromium}"],
+        ],
+    }
+
+
+def set_url(url):
+    # 引数にすると記録に残るので、キーボードから入れるときと同じ道で渡す
+    done = run("sudo", "-n", f"{LIB}/url", text=url + "\n")
+    lines = done.stderr.strip().splitlines()
+    return {} if done.returncode == 0 else {"error": lines[-1] if lines else "変えられませんでした"}
+
+
+revert = None  # 画面を試しに変えている間の、元に戻す手順
+trying = threading.RLock()
+
+
+def put_screen(kind, value):
+    if kind == "rotate":
+        run("swaymsg", f"output * transform {value}")
+    else:
+        run(f"{LIB}/screen", *(["zoom", value] if kind == "zoom" else [value]))
+
+
+def try_screen(kind, value):
+    """画面を変えてみる。映らなくなっても、放っておけば元に戻る"""
+    global revert
+    undo_screen()
+    revert = threading.Timer(KEEP_WITHIN, undo_screen)
+    revert.kind, revert.value = kind, value
+    revert.old = {"rotate": rotation(), "size": screen_choice()[0], "zoom": screen_choice()[1]}[kind]
+    revert.daemon = True
+    put_screen(kind, value)
+    revert.start()
+    return {"seconds": KEEP_WITHIN}
+
+
+def undo_screen():
+    global revert
+    with trying:  # 戻し終わるまで、ほかの頼みごとを待たせる
+        change, revert = revert, None
+        if change:
+            change.cancel()
+            put_screen(change.kind, change.old)
+    return {}
+
+
+def keep_screen():
+    global revert
+    with trying:
+        change, revert = revert, None
+    if not change:
+        return {"error": "時間が過ぎたので、元に戻しました"}
+    change.cancel()
+    if change.kind == "rotate":
+        text = re.sub(r"^(output \* mode \S+ scale 1).*$", r"\1" + ("" if change.value == "0" else f" transform {change.value}"),
+                      SWAY.read_text(), flags=re.M)
+        new = SWAY.with_name("config.new")
+        new.write_text(text)
+        new.replace(SWAY)
+        system("rotate", change.value)  # 起動中とメンテナンスモードの、文字の画面
+        os.sync()
+    return {}
+
+
+def system(*args):
+    return {} if run("sudo", "-n", f"{LIB}/system", *args).returncode == 0 else {"error": "変えられませんでした"}
+
+
+def update():
+    """最新版に更新する。設定ページを閉じても続き、終わると再起動する"""
+    with open(UPDATE, "w") as log:
+        done = subprocess.run(["kiosk", "update"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    text = UPDATE.read_text()
+    if done.returncode:
+        reason = re.search(r"^理由: (.*)", text, re.M)
+        return {"error": reason[1] if reason else "更新できませんでした。ネットワークを確かめてください"}
+    return {"latest": "すでに最新です" in text}
+
+
+def latest():
+    """新しい版があるか。開くのを待たせないよう、ページが後から聞く"""
+    done = run("kiosk", "update", "check")
+    return {"text": "確かめられません" if done.returncode else "新しい版があります" if "新しい" in done.stdout else "最新です"}
+
+
+def update_step():
+    steps = re.findall(r"^== (.*)", UPDATE.read_text() if UPDATE.exists() else "", re.M)
+    return {"step": steps[-1] if steps else ""}
+
+
+def reset():
+    """受け取った人が最初から使えるように、入れたものを消す。名前、向き、public_html の中身、SSH は変えない"""
+    for step in (lambda: set_url("-"), lambda: wifi("forget")):
+        if "error" in (result := step()):
+            return result
+    RESET.touch()
+    for path in (NIGHT, Path.home() / ".config/kiosk-screen"):
+        path.unlink(missing_ok=True)
+    run("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "1.0")
+    time.sleep(2)  # WirePlumber が音量を書き残すのを待つ
+    os.sync()
+    return power("reboot")
+
+
+def power(command):
+    done = run("systemctl", command)
+    return {} if done.returncode == 0 else {"error": "できませんでした。電源ボタンを長押しすると切れます"}
+
+
+ACTIONS = {
+    "status": status,
+    "volume": volume,
+    "networks": lambda: wifi("list"),
+    "join": lambda want: wifi("join", want, 400),
+    "url": set_url,
+    "try": try_screen,
+    "keep": keep_screen,
+    "back": undo_screen,
+    "night": set_night,
+    "ssh": lambda on: system("ssh", "on" if on else "off"),
+    "update": update,
+    "step": update_step,
+    "latest": latest,
+    "reset": reset,
+    "reboot": lambda: power("reboot"),
+    "poweroff": lambda: power("poweroff"),
+}
+
+
+def answer(request, answers):
+    try:
+        result = ACTIONS[request["do"]](*request["with"])
+    except Exception as e:
+        print(f"設定ページ: {request['do']} に失敗しました ({type(e).__name__})", flush=True)  # 中身は秘密を含みうる
+        result = {"error": "うまくいきませんでした"}
+    answers.put((request["id"], result))
+
+
+def serve(page):
+    """ページからの頼みごとを、閉じられるまで引き受ける"""
+    deadline = time.monotonic() + 30
+    while page.look() is None:
+        if page.crashed or time.monotonic() > deadline:
+            return
+        page.rest(0.1)
+    page.send("Runtime.enable", session=page.session)
+    page.send("Runtime.addBinding", {"name": "kiosk"}, page.session)
+    answers = queue.Queue()
+    while not page.crashed and page.session:
+        message = page.receive(0.05)
+        if message and message.get("method") == "Runtime.bindingCalled":
+            request = json.loads(message["params"]["payload"])
+            if request["do"] == "close":
+                return
+            threading.Thread(target=answer, args=(request, answers), daemon=True).start()
+        while not answers.empty():
+            number, result = answers.get()
+            page.send("Runtime.evaluate", {"expression": f"answer({number}, {json.dumps(result)})"}, page.session)
+
+
+def show():
+    lock = open(LOCK, "a+")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return  # もう開いている
+    lock.truncate(0)
+    lock.write(str(os.getpid()))
+    lock.flush()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit())
+
+    # 元のページは閉じずに、別の画面 (ワークスペース) に出す
+    run("swaymsg", "workspace settings")
+    # 打ったパスワードなどが microSD に残らないよう、メモリの上だけで動かす
+    profile = tempfile.mkdtemp(prefix="kiosk-settings-", dir=RUN)
+    page = None
+    try:
+        page = browser.Browser(PAGE, profile)
+        serve(page)
+    except browser.Gone:
+        pass
+    finally:
+        undo_screen()
+        run("swaymsg", "workspace 1")
+        if page:
+            page.stop()
+        shutil.rmtree(profile, ignore_errors=True)
+
+
+def opened():
+    """開いていれば、その番号"""
+    with open(LOCK, "a+") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return None
+        except BlockingIOError:
+            lock.seek(0)
+            return int(lock.read() or 0)
+
+
+def sleeping(touched):
+    """いま画面を消しておくか"""
+    times = night()
+    # 時計が合っていないと、昼に消してしまう。インターネットで合わせるまでは何もしない
+    if not times or times[0] == times[1] or time.monotonic() - touched < AWAKE or not Path("/run/systemd/timesync/synchronized").exists():
+        return False
+    off, on = times
+    now = time.strftime("%H:%M")
+    return off <= now < on if off < on else now >= off or now < on
+
+
+def watch():
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    inputs, presses, before = {}, [], None
+    dark, touched = False, -AWAKE
+    while True:
+        if sleeping(touched) != dark:
+            dark = not dark
+            run("swaymsg", f"output * power {'off' if dark else 'on'}")
+            if not dark:  # 映像が切れている間に、テレビが自分で電源を切っていることがある
+                subprocess.Popen(["setsid", "-f", f"{LIB}/tv"], stdout=subprocess.DEVNULL).wait()
+        for path in glob.glob("/dev/input/event*"):  # 後からつないだものも見る
+            if path not in inputs:
+                try:
+                    inputs[path] = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+                except OSError:
+                    pass
+        ready = select.select(list(inputs.values()), [], [], 5)[0]
+        for path, fd in list(inputs.items()):
+            if fd not in ready:
+                continue
+            try:
+                data = os.read(fd, EVENT.size * 64)
+            except OSError:  # 抜かれた
+                data = b""
+            if not data:
+                os.close(inputs.pop(path))
+                continue
+            for seconds, micro, kind, key, value in EVENT.iter_unpack(data):
+                if kind != EV_KEY or value != 1:  # 押し続けたときのくり返しは数えない
+                    continue
+                touched = time.monotonic()
+                now = seconds + micro / 1e6
+                presses = [t for t in presses if 0 <= now - t <= WITHIN] + [now] if key in BACK else []
+                if len(presses) == 1:
+                    before = opened()
+                if len(presses) < PRESSES:
+                    continue
+                presses = []
+                pid = opened()
+                if pid is None and before is None:
+                    subprocess.Popen(["setsid", "-f", os.path.realpath(__file__), "open"]).wait()
+                elif pid and pid == before:  # 5 回戻っても閉じないのは、固まっているとき
+                    os.kill(pid, signal.SIGTERM)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["watch"]:
+        watch()
+    elif sys.argv[1:] == ["open"]:
+        sys.dont_write_bytecode = True
+        browser = SourceFileLoader("browser", f"{LIB}/browser").load_module()
+        show()
+    else:
+        sys.exit(__doc__.strip())
+EOF
+
+  put 644 "$LIB/settings.html" <<'EOF'
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>設定</title>
+<style>
+  * { box-sizing: border-box; margin: 0 }
+  body { height: 100vh; padding: 5vmin 6vmin; display: flex; flex-direction: column; gap: 3vmin; background: #10151c; color: #e8ecf1; font: 2.9vmin/1.5 sans-serif; overflow: hidden }
+  h1 { font-size: 4.6vmin; line-height: 1.3; overflow-wrap: anywhere }
+  #note { color: #a9b4c2; min-height: 1.5em; white-space: pre-line }
+  #note.bad { color: #ff9d8a }
+  main { flex: 1; min-height: 0; display: flex; gap: 4vmin }
+  @media (orientation: portrait) { main { flex-direction: column } }
+  .list { flex: 1.2; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 1.4vmin; padding: .6vmin }
+  button { font: inherit; color: inherit; background: #1b232e; border: 0; border-radius: 1.2vmin; padding: 1.5vmin 2.6vmin; outline: none }
+  button:focus { background: #fff; color: #000 }
+  .list button { flex: none; display: flex; justify-content: space-between; gap: 3vmin; text-align: left }
+  .list span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre }
+  .list span + span { color: #9fe0ff; flex: none; max-width: 55% }
+  .list button:focus span + span { color: #24506b }
+  dl { flex: 1; align-self: flex-start; background: #1b232e; border-radius: 1.6vmin; padding: 2.6vmin 3.2vmin; min-width: 0 }
+  @media (orientation: portrait) { dl { flex: none; align-self: stretch } }
+  dt { color: #ffd479; font-size: 2.3vmin }
+  dd { margin-bottom: 1.2vmin; overflow-wrap: anywhere }
+  .type { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1.2vmin }
+  output { display: block; background: #000; border-radius: 1vmin; padding: 1.4vmin 2vmin; margin-bottom: 1vmin; font: 3.6vmin/1.4 monospace; min-height: 1.4em; overflow-wrap: anywhere; white-space: pre-wrap }
+  output::after { content: "|"; color: #ffd479 }
+  .row { display: flex; gap: 1.2vmin }
+  .row button { flex: 1 1 0; min-width: 0; padding: 1.3vmin 0; text-align: center; white-space: nowrap }
+</style>
+<h1></h1>
+<p id="note"></p>
+<main></main>
+<script>
+const $ = q => document.querySelector(q);
+const waiting = new Map();
+let number = 0, back, typed, newest;
+
+// 頼みごとはパイプを通して settings に届き、返事は answer で戻る
+const ask = (what, ...args) => new Promise(done => {
+  waiting.set(++number, done);
+  kiosk(JSON.stringify({ id: number, do: what, with: args }));
+});
+const answer = (id, result) => { waiting.get(id)?.(result); waiting.delete(id); };
+const close = () => ask("close");
+
+const el = (tag, text, more) => Object.assign(document.createElement(tag), { textContent: text }, more);
+const note = (text = "", bad) => { $("#note").textContent = text; $("#note").className = bad ? "bad" : ""; };
+
+function screen(title, goBack, ...parts) {
+  $("h1").textContent = title;
+  note();
+  back = goBack;
+  typed = null;
+  $("main").replaceChildren(...parts);
+}
+
+// items: [左の文字, 右の文字, 決定したとき, 左右で変えるとき]。null は飛ばす
+function list(items) {
+  const box = el("div", "", { className: "list" });
+  for (const item of items.filter(Boolean)) {
+    const [name, value, act, change] = item;
+    const button = el("button", "", { onclick: act || null });
+    button.append(el("span", name), el("span", value || ""));
+    button.change = change;
+    box.append(button);
+  }
+  return box;
+}
+
+const level = v => v.level === null ? "使えません" : `◀ ${v.muted ? "消音中 " : ""}${v.level}% ▶`;
+
+const TURNS = { 0: "横", 90: "縦", 180: "横（上下が逆）", 270: "縦（上下が逆）" };
+const SIZES = { fhd: "フル HD", "4k": "4K" };
+
+async function home(message = "", bad, focus = 1) {
+  screen("設定", close, el("p", "調べています…"));
+  const mine = $("main").firstChild;
+  const s = await ask("status");
+  if (!mine.isConnected) return;
+  const info = el("dl", "");
+  for (const [name, value] of s.info || []) info.append(el("dt", name), el("dd", value));
+  const version = el("dd", newest || "確かめています…");
+  info.append(el("dt", "更新"), version);
+  newest || ask("latest").then(r => version.textContent = newest = r.text || r.error);
+  const change = async way => {
+    const v = await ask("volume", way);
+    if (button.isConnected) button.lastChild.textContent = level(v);
+  };
+  const menu = list([
+    ["← 閉じて元の画面に戻る", "", close],
+    ["Wi-Fi", "選ぶ", networks],
+    ["開くページ", s.site, site],
+    ["音量", s.volume ? level(s.volume) : "", null, change],
+    ["画面", `${TURNS[s.rotate]}・${SIZES[s.size]}・文字 ${s.zoom}%`, () => display(s)],
+    ["本体", "更新・再起動・電源・SSH", () => machine(s)],
+  ]);
+  if (s.error) return screen("設定", close, menu), note(s.error, true), menu.firstChild.focus();
+  const button = menu.children[3];
+  screen("設定", close, menu, info);
+  note(message || "矢印で選び、決定で開きます。「戻る」で 1 つ前に戻ります。", bad);
+  menu.children[focus].focus();
+}
+
+// 画面の設定。変えた後は、見えているかを聞く
+function display(s, focus = 1) {
+  const up = () => home("", false, 4);
+  const again = async at => display(await ask("status"), at);
+  const choose = (title, kind, choices, at) => () => {
+    const from = () => display(s, at);
+    const menu = list([["← 戻る", "", from], ...Object.entries(choices).map(([value, name]) =>
+      [name, value === s[kind] ? "いまここ" : "", async () => { if (value === s[kind]) from(); else { await ask("try", kind, value); check(() => again(at)); } }])]);
+    screen(title, from, menu);
+    menu.children[1 + Math.max(0, [...menu.children].slice(1).findIndex(b => b.lastChild.textContent))].focus();
+  };
+  const menu = list([
+    ["← 戻る", "", up],
+    ["向き", TURNS[s.rotate], choose("画面の向き", "rotate", TURNS, 1)],
+    ["解像度", SIZES[s.size], choose("解像度", "size", { fhd: "フル HD（標準）", "4k": "4K（対応する画面だけ）" }, 2)],
+    ["文字の大きさ", `${s.zoom}%`, choose("文字の大きさ", "zoom", { 75: "75%", 100: "100%（標準）", 125: "125%", 150: "150%", 200: "200%" }, 3)],
+    ["夜に画面を消す", s.night ? `${s.night[0]} から ${s.night[1]} まで` : "しない", () => dark(s.night, () => again(4))],
+  ]);
+  screen("画面", up, menu);
+  note("変えた後に映らなくなっても、15 秒で元に戻ります。");
+  menu.children[focus].focus();
+}
+
+function check(next) {
+  let left = 15;
+  const stop = what => async () => { clearInterval(timer); const r = await ask(what); await next(); if (r.error) note(r.error, true); };
+  const menu = list([["このままにする", "", stop("keep")], ["元に戻す", "", stop("back")]]);
+  screen("見えていますか？", stop("back"), menu);
+  const count = () => note(`${left} 秒で元に戻ります。`);
+  const timer = setInterval(() => { if (--left > 0) count(); else stop("back")(); }, 1000);
+  count();
+  menu.firstChild.focus();
+}
+
+function dark(times, up) {
+  let on = !!times;
+  times = times ? [...times] : ["22:00", "07:00"];
+  const save = () => { ask("night", on ? times : null); draw(); };
+  const shift = i => way => {
+    const [h, m] = times[i].split(":").map(Number), t = (h * 60 + m + (way === "up" ? 15 : 1425)) % 1440;
+    times[i] = `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+    save();
+  };
+  const toggle = () => { on = !on; save(); };
+  const menu = list([["← 戻る", "", up], ["夜に画面を消す", " ", toggle, toggle], ["消す時刻", " ", null, shift(0)], ["つける時刻", " ", null, shift(1)]]);
+  const draw = () => {
+    menu.children[1].lastChild.textContent = on ? "◀ する ▶" : "◀ しない ▶";
+    times.forEach((t, i) => { menu.children[2 + i].lastChild.textContent = `◀ ${t} ▶`; menu.children[2 + i].hidden = !on; });
+  };
+  draw();
+  screen("夜に画面を消す", up, menu);
+  note(`左右で変えます。いまの時刻は ${new Date().toTimeString().slice(0, 5)} です。\n消えている間も、キーを押すと 10 分つきます。`);
+  menu.children[1].focus();
+}
+
+function machine(s, focus = 1) {
+  const up = () => home("", false, 5);
+  const here = at => () => machine(s, at);
+  const ssh = async () => {
+    const r = await ask("ssh", !s.ssh);
+    s = await ask("status");
+    here(4)();
+    note(r.error || `SSH を${s.ssh ? "オンに" : "オフに"}しました。`, !!r.error);
+  };
+  const menu = list([
+    ["← 戻る", "", up],
+    ["最新版に更新する", newest || "", () => sure("最新版に更新しますか？", "更新する", "数分かかり、終わると自動で再起動します。URL や Wi-Fi はそのままです。", here(1), update)],
+    ["再起動する", "", () => sure("再起動しますか？", "再起動する", "", here(2), () => power("reboot", "再起動しています…", here(2)))],
+    ["電源を切る", "", () => sure("電源を切りますか？", "電源を切る", "", here(3), () => power("poweroff", "電源を切っています…", here(3)))],
+    ["SSH（ほかのパソコンからの操作）", s.ssh ? "オン" : "オフ", () => s.ssh
+      ? sure("SSH をオフにしますか？", "オフにする", "ほかのパソコンから入れなくなります。この画面から、またオンにできます。", here(4), ssh) : ssh()],
+    ["出荷時の状態に戻す", "", () => sure("出荷時の状態に戻しますか？", "消して再起動する",
+      "消えるもの: 開くページの URL、登録した Wi-Fi、ページのログイン状態、解像度・文字の大きさ・夜の設定・音量\n残るもの: 名前、画面の向き、public_html の中身、SSH の設定\n消したものは、元に戻せません。", here(5),
+      () => power("reset", "消しています…", here(5)))],
+  ]);
+  screen("本体", up, menu);
+  menu.children[focus].focus();
+}
+
+async function power(what, title, up) {
+  screen(title, () => {});
+  const r = await ask(what);
+  if (r.error) { up(); note(r.error, true); }
+}
+
+async function update() {
+  screen("更新しています…", () => {});
+  note("最新版を確かめています");
+  const poll = setInterval(async () => { const r = await ask("step"); last = performance.now(); if (r.step) note(`${r.step}\n電源を切らずにお待ちください。終わると再起動します。`); }, 2000);
+  const r = await ask("update");
+  clearInterval(poll);
+  if (r.error || r.latest) home(r.error || "すでに最新です。", !!r.error, 5); else screen("再起動しています…", () => {});
+}
+
+function sure(title, yes, text, no, act) {
+  const menu = list([["やめる", "", no], [yes, "", act]]);
+  screen(title, no, menu);
+  note(text);
+  menu.firstChild.focus();
+}
+
+function site() {
+  const up = () => home("", false, 2);
+  const save = async url => {
+    note("変えています…");
+    const r = await ask("url", url);
+    if (r.error) note(r.error, true); else close();
+  };
+  const menu = list([
+    ["← 戻る", "", up],
+    ["URL を入れる", "", () => keyboard("開くページの URL", "https://", site, save, ["www.", ".com", ".jp", "https://"])],
+    ["microSD の中のページを開く", "", () => save("-")],
+  ]);
+  screen("開くページ", up, menu);
+  note("microSD の中のページは、public_html に置いたものです。");
+  menu.children[1].focus();
+}
+
+const strength = n => n >= 70 ? "強" : n >= 40 ? "中" : "弱";
+
+async function networks() {
+  const up = () => home();
+  screen("Wi-Fi", up);
+  note("探しています…");
+  const mine = back;
+  const r = await ask("networks");
+  if (back !== mine) return;
+  if (r.error) return home(r.error, true);
+  const menu = list([
+    ["← 戻る", "", up],
+    ...r.networks.map(n => [n.ssid, `${n.used ? "いまここ " : n.saved ? "登録済み " : ""}電波 ${strength(n.signal)}`, () => pick(n)]),
+    ["ここにない名前を入れる", "", other],
+    ["もう一度探す", "", networks],
+  ]);
+  screen("Wi-Fi", up, menu);
+  note(r.networks.length ? "つなぐ Wi-Fi を選んでください。" : "Wi-Fi が見つかりません。");
+  menu.children[1].focus();
+}
+
+function pick(n) {
+  if (n.kind === "eap") return note("ユーザー名を入れる Wi-Fi（会社や学校向け）には、ここではつなげません。", true);
+  if (n.kind === "open" || !n.saved) return n.kind === "open" ? join({ ...n, password: "" }) : password(n);
+  const menu = list([
+    ["← 戻る", "", networks],
+    ["前のパスワードでつなぐ", "", () => join({ ...n, password: null })],
+    ["パスワードを入れ直す", "", () => password(n)],
+  ]);
+  screen(n.ssid, networks, menu);
+  menu.children[1].focus();
+}
+
+function password(n) {
+  keyboard(`「${n.ssid}」のパスワード`, "", networks, text => {
+    if (n.hidden && !text) return join({ ...n, kind: "open", password: "" });
+    if (n.kind === "sae" ? !text : !(text.length >= 8 && text.length <= 63 || /^[0-9a-f]{64}$/i.test(text)))
+      return note(`長さが合いません（${text.length} 文字）。8 文字から 63 文字のはずです。`, true);
+    join({ ...n, password: text });
+  });
+  note(n.hidden ? "パスワードがない Wi-Fi なら、空のまま「決定」を押します。" : "打ち間違いに気づけるように、そのまま表示します。");
+}
+
+function other() {
+  keyboard("Wi-Fi の名前", "", networks, text => {
+    if (!text || text.length > 32) return note("名前の長さが合いません。", true);
+    password({ ssid: text, kind: "psk", hidden: true });
+  });
+}
+
+async function join(n) {
+  screen(`「${n.ssid}」につないでいます…`, () => {});
+  note("数分かかることがあります。つながらなければ、元の Wi-Fi に戻します。");
+  const r = await ask("join", { ssid: n.ssid, kind: n.kind, password: n.password, hidden: !!n.hidden });
+  if (r.ok) return home(`「${n.ssid}」につながりました。次からは自動でつながります。`, false, 0);
+  const menu = list([
+    ["← 戻る", "", networks],
+    n.kind !== "open" && ["パスワードを入れ直す", "", () => password(n)],
+    ["もう一度つなぐ", "", () => join(n)],
+  ]);
+  screen("つながりませんでした", networks, menu);
+  note(r.error || "パスワードと電波を確かめてください。" + (r.back ? "元の Wi-Fi に戻しました。" : ""), true);
+  menu.children[1].focus();
+}
+
+const LETTERS = ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm._/"];
+const SYMBOLS = ["!\"#$%&'()*", "+,-./:;<=>", "?@[\\]^_`{|", "}~"];
+
+function keyboard(title, text, goBack, done, extra = []) {
+  const box = el("div", "", { className: "type" });
+  const show = el("output", text);
+  const keys = el("div", "", { className: "type" });
+  let shift = false, symbols = false, ok;
+  const set = value => { show.textContent = value; note(); };
+  const draw = focus => {
+    const row = (...buttons) => { const r = el("div", "", { className: "row" }); r.append(...buttons); return r; };
+    const key = (label, act) => el("button", label, { onclick: act });
+    const add = label => key(label, () => set(show.textContent + label));
+    ok = key("決定", () => done(show.textContent));
+    keys.replaceChildren(
+      ...(symbols ? SYMBOLS : LETTERS).map(line => row(...[...(shift && !symbols ? line.toUpperCase() : line)].map(add))),
+      ...(extra.length ? [row(...extra.map(add))] : []),
+      row(
+        key(shift ? "小文字" : "大文字", () => { shift = !shift; symbols = false; draw("大小"); }),
+        key(symbols ? "英数字" : "記号", () => { symbols = !symbols; draw("記号"); }),
+        key("空白", () => set(show.textContent + " ")),
+        key("1 字消す", () => set(show.textContent.slice(0, -1))),
+        ok,
+      ),
+      row(key("← やめる", goBack)),
+    );
+    const last = keys.children[keys.children.length - 2];
+    (focus === "大小" ? last.children[0] : focus === "記号" ? last.children[1] : keys.querySelector("button")).focus();
+  };
+  box.append(show, keys);
+  screen(title, goBack, box);
+  // つないだキーボードでも打てる。打ったら「決定」に移るので、Enter で済む
+  typed = key => {
+    set(key === "Backspace" ? show.textContent.slice(0, -1) : show.textContent + key);
+    ok.focus();
+  };
+  draw();
+}
+
+function move(key) {
+  const now = document.activeElement, all = [...document.querySelectorAll("button")];
+  if (!all.includes(now)) return all[0]?.focus();
+  const middle = b => { const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.height / 2]; };
+  const [x, y, half] = middle(now), sideways = key === "ArrowLeft" || key === "ArrowRight";
+  const sign = key === "ArrowLeft" || key === "ArrowUp" ? -1 : 1;
+  let best, least = Infinity;
+  for (const b of all) {
+    const [bx, by] = middle(b), dx = bx - x, dy = by - y;
+    if (sideways ? Math.abs(dy) > half || dx * sign <= 1 : dy * sign <= half) continue;
+    const far = sideways ? Math.abs(dx) : Math.abs(dy) * 100 + Math.abs(dx);
+    if (far < least) [best, least] = [b, far];
+  }
+  best?.focus();
+  best?.scrollIntoView({ block: "nearest" });
+}
+
+const opened = performance.now();
+let last = opened;
+addEventListener("keydown", e => {
+  last = performance.now();
+  if (["Escape", "BrowserBack", "GoBack"].includes(e.key)) {
+    e.preventDefault();
+    // 開くために連打した「戻る」の残りで、すぐ閉じないようにする
+    if (!e.repeat && last - opened > 1500) back?.();
+  } else if (e.key.startsWith("Arrow")) {
+    e.preventDefault();
+    const change = document.activeElement?.change, way = { ArrowLeft: "down", ArrowRight: "up" }[e.key];
+    if (change && way) change(way); else move(e.key);
+  } else if (e.key === "Enter") {
+    if (e.repeat) e.preventDefault(); // 長押しで続けて決定しない
+  } else if (typed && !e.ctrlKey && !e.altKey && !e.metaKey && (e.key === "Backspace" || /^[ -~]$/.test(e.key))) {
+    e.preventDefault();
+    typed(e.key);
+  }
+});
+addEventListener("pointerdown", () => last = performance.now());
+
+// 5 分さわらなければ、元の画面に戻る
+setInterval(() => { if (performance.now() - last > 300000) close(); }, 5000);
+const ready = setInterval(() => { if (window.kiosk) { clearInterval(ready); home(); } }, 50);
+</script>
+EOF
+
+  # 設定ページから、管理者の権限で変えるもの
+  put 755 "$LIB/system" <<'EOF'
+#!/bin/bash
+# system ssh on / off    SSH を使えるようにする、止める
+# system rotate 90       起動中の文字の画面の向きを変える
+set -e
+
+case "$1 $2" in
+  "ssh on") raspi-config nonint do_ssh 0 ;;
+  "ssh off") raspi-config nonint do_ssh 1 ;;
+  "rotate 0" | "rotate 90" | "rotate 180" | "rotate 270")
+    turn=$(((360 - $2) % 360)) # カーネルは Sway と回る向きが逆
+    [ "$turn" = 0 ] && turn="" || turn=",rotate=$turn"
+    file=/boot/firmware/cmdline.txt
+    grep -q root= "$file"
+    # 途中で電源が切れても起動できなくならないよう、書き終えてから入れ替える
+    sed -E "1s/(video=HDMI-A-[12]:1920x1080@60)(,rotate=[0-9]+)?/\1$turn/g" "$file" >"$file.kiosk-new"
+    sync
+    mv "$file.kiosk-new" "$file"
+    sync
+    ;;
+  *) exit 1 ;;
+esac
+EOF
+
+  # sudo にパスワードが要る端末でも、設定ページから変えられるように。使えるのは、ここに書いた呼び方だけ
+  put 440 /etc/sudoers.d/kiosk <<EOF
+$(id -un) ALL=(root) NOPASSWD: $LIB/url "", $LIB/wifi list, $LIB/wifi join, $LIB/wifi forget, $LIB/system
 EOF
 }
 
@@ -1677,6 +2748,12 @@ bindsym --inhibited XF86AudioRaiseVolume exec systemd-cat -t kiosk /usr/local/li
 bindsym --inhibited XF86AudioLowerVolume exec systemd-cat -t kiosk /usr/local/lib/kiosk/volume down
 bindsym --inhibited --no-repeat XF86AudioMute exec systemd-cat -t kiosk /usr/local/lib/kiosk/volume mute
 exec systemd-cat -t kiosk /usr/local/lib/kiosk/volume show
+
+# 設定ページは別の画面に出し、いつものページは裏で開いたままにする
+assign [app_id="kiosk_settings"] workspace settings
+assign [app_id="^chrome-(?!.*kiosk_settings)"] workspace 1
+bindsym --inhibited --no-repeat Ctrl+Mod1+s exec systemd-cat -t kiosk /usr/local/lib/kiosk/settings open
+exec systemd-cat -t kiosk /usr/local/lib/kiosk/settings watch
 
 exec systemd-cat -t kiosk /usr/local/lib/kiosk/browser
 EOF
