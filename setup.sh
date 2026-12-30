@@ -857,6 +857,7 @@ Description=Turn on the TV and accept its remote control (HDMI CEC)
 [Service]
 Type=oneshot
 ExecStart=/usr/local/lib/kiosk/tv
+SyslogIdentifier=kiosk-tv
 TimeoutStartSec=150
 
 [Install]
@@ -1371,12 +1372,17 @@ def saved():
     return found
 
 
+def cancel():
+    print(t("何も変えていません。", "Nothing was changed."))
+    sys.exit()
+
+
 def ask(question):
     try:
         return input(question)
     except (EOFError, KeyboardInterrupt):
         print()
-        sys.exit(t("何も変えていません。", "Nothing was changed."))
+        cancel()
 
 
 def ask_password(known, security):
@@ -1489,7 +1495,7 @@ def choose(found, known):
     while True:
         answer = ask(t("番号 (やめるなら Enter だけ): ", "Number (Enter = cancel): ")).strip()
         if not answer:
-            sys.exit(t("何も変えていません。", "Nothing was changed."))
+            cancel()
         if answer == "0":
             ssid = ask(t("Wi-Fi の名前: ", "Wi-Fi name: "))
             if 1 <= len(ssid.encode()) <= 32:
