@@ -141,10 +141,10 @@ kiosk url "https://example.com/signage"
 
 ## 自分のページを microSD に置く
 
-URL を空にすると、microSD の `public_html` フォルダーに置いたページを開きます。ネットワークがなくても表示できます。
+URL を空にすると、microSD の `public_html` フォルダーに置いたページを開きます。ネットワークがなくても表示できます。最初は使い方のページが入っているので、そのまま人に渡せます。
 
 1. ラズパイの電源を切り、microSD をパソコンに挿します。`bootfs` という名前で見えます
-2. その中の `public_html` に、`index.html` と、使う画像や動画を置きます
+2. その中の `public_html` の `index.html` を自分のものに置き換え、使う画像や動画も置きます
 3. microSD をラズパイに戻して、電源を入れます
 
 ほかの URL を開いている端末を切り替えるときは、次を実行します。
@@ -153,6 +153,8 @@ URL を空にすると、microSD の `public_html` フォルダーに置いた�
 kiosk url -
 ```
 
+- 置いたページは、`kiosk update` をしても上書きしません
+- 同じ `bootfs` の `kiosk_url.txt` に URL を 1 行書いても、開くページを変えられます
 - ページは `http://localhost:8080/` で開きます。ラズパイの中だけで使うもので、ほかの機器からは見えません
 - 最初の導入から使うときは、`make-sd.sh` の URL の質問に `-` と答えます
 - 置ける大きさは、`bootfs` の空きまでです。`df -h /boot/firmware` で見られます

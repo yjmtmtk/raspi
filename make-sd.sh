@@ -99,7 +99,7 @@ main() {
   if [ -z "$URL" ]; then
     # ページを置けるように、取り出さずに開いておく
     [ "$(uname)" != Darwin ] || open "$card/public_html" || true
-    echo "書き終わりました。microSD の public_html に index.html などのページを置いてください。"
+    echo "書き終わりました。microSD の public_html に index.html などのページを置いてください。何も置かなければ、使い方のページが出ます。"
     echo "置いたら、取り出してから抜いてください。ページは、導入した後でも置き換えられます。"
   elif [ "$(uname)" = Darwin ]; then
     diskutil eject "$card" >/dev/null || die "取り出せませんでした。Finder で取り出してから抜いてください"
