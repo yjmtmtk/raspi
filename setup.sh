@@ -51,6 +51,7 @@ FILES=(
   "$HOME/.config/sway/config"
   "$HOME/.config/kiosk-screen"
   "$HOME/.config/kiosk-night"
+  "$HOME/.config/kiosk-clear"
   "$HOME/.config/wireplumber/wireplumber.conf.d/50-kiosk.conf"
   "$HOME/.bash_profile"
 )
@@ -439,7 +440,8 @@ LOCAL = f"http://localhost:{PORT}/"
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 # 見張りに使う DevTools は、既定のプロファイルでは使えない
 PROFILE = CONFIG / "kiosk-chromium"
-RESET = CONFIG / "kiosk-reset"  # 設定ページの「出荷時の状態に戻す」が置く。ログイン状態などを消してから始める
+CLEAR = CONFIG / "kiosk-clear"  # 設定ページが置く。次に開く前に、ブラウザのデータを消す (all は全部、cache はキャッシュだけ)
+CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / PROFILE.name  # Chromium がキャッシュを置く場所
 
 NETWORK_WAIT = 60  # 起動時にネットワークを待つ上限 (秒)
 CHECK_EVERY = 15  # 見張りの間隔 (秒)
@@ -662,9 +664,12 @@ def unmute():
 
 
 def prepare_profile():
-    if RESET.exists():
-        shutil.rmtree(PROFILE, ignore_errors=True)
-        RESET.unlink()
+    if CLEAR.exists():
+        # Service Worker とその控えも、消しても取り直せる。残すと古い表示が直らない
+        caches = [PROFILE / "Default/Service Worker", *PROFILE.glob("Default/WebStorage/*/CacheStorage")]
+        for path in [CACHE, *([PROFILE] if CLEAR.read_text() == "all" else caches)]:
+            shutil.rmtree(path, ignore_errors=True)
+        CLEAR.unlink()
     PROFILE.mkdir(parents=True, exist_ok=True)
     # 電源断やホスト名の変更で残った鍵があると、Chromium が起動を断る
     for lock in PROFILE.glob("Singleton*"):
@@ -861,7 +866,6 @@ def main():
 
     threading.Thread(target=unmute, daemon=True).start()
     wait_for_site()
-    prepare_profile()
 
     pause = 1
     while sway_alive():
@@ -869,6 +873,7 @@ def main():
         home = read_url()  # kiosk url で変わっていれば、新しい方を開く
         if home == LOCAL:
             serve_pages()
+        prepare_profile()
         browser = Browser(with_ip(home))
         try:
             reason = watch(browser, home)
@@ -876,8 +881,6 @@ def main():
             reason = "ブラウザが終わりました"
         finally:
             browser.stop()
-        for lock in PROFILE.glob("Singleton*"):
-            lock.unlink(missing_ok=True)
         # すぐ落ちるのを繰り返すときは、間をあける
         if time.monotonic() - started > 60 or read_url() != home:
             pause = 1
@@ -1919,7 +1922,7 @@ LOCK = RUN / "kiosk-settings.lock"
 UPDATE = RUN / "kiosk-update.log"
 SWAY = Path.home() / ".config/sway/config"
 NIGHT = Path.home() / ".config/kiosk-night"  # 画面を消す時刻とつける時刻。例: 22:00 07:00
-RESET = Path.home() / ".config/kiosk-reset"  # 次の起動で、ページのログイン状態を消すしるし
+CLEAR = Path.home() / ".config/kiosk-clear"  # browser が次にページを開く前に、ここに書いたものを消す
 
 PRESSES, WITHIN = 5, 2  # 「戻る」を押す回数と、その間の長さ (秒)
 BACK = (1, 158)  # KEY_ESC と KEY_BACK
@@ -2003,7 +2006,6 @@ def status():
         "size": screen_choice()[0],
         "zoom": screen_choice()[1],
         "night": night(),
-        "ssh": run("systemctl", "is-active", "ssh").stdout.strip() == "active",
         "info": [
             ["名前", f"{os.uname().nodename}.local"],
             ["ネットワーク", network()],
@@ -2099,12 +2101,19 @@ def update_step():
     return {"step": steps[-1] if steps else ""}
 
 
+def clear(what):
+    """いつものページのブラウザのデータを消す。閉じると、見張りが消してから開き直す"""
+    CLEAR.write_text(what)
+    run("pkill", "-TERM", "-f", "--", "--user-data-dir=[^ ]*/kiosk-chromium ")
+    return {}
+
+
 def reset():
-    """受け取った人が最初から使えるように、入れたものを消す。名前、向き、public_html の中身、SSH は変えない"""
+    """受け取った人が最初から使えるように、入れたものを消す。名前、向き、public_html の中身は変えない"""
+    CLEAR.write_text("all")  # この後 URL を変えるとブラウザが開き直すので、その前に置く
     for step in (lambda: set_url("-"), lambda: system("urls", "forget"), lambda: wifi("forget")):
         if "error" in (result := step()):
             return result
-    RESET.touch()
     for path in (NIGHT, Path.home() / ".config/kiosk-screen"):
         path.unlink(missing_ok=True)
     run("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "1.0")
@@ -2129,10 +2138,10 @@ ACTIONS = {
     "keep": keep_screen,
     "back": undo_screen,
     "night": set_night,
-    "ssh": lambda on: system("ssh", "on" if on else "off"),
     "update": update,
     "step": update_step,
     "latest": latest,
+    "clear": clear,
     "reset": reset,
     "reboot": lambda: power("reboot"),
     "poweroff": lambda: power("poweroff"),
@@ -2373,7 +2382,7 @@ async function home(message = "", bad, focus = 1) {
     ["開くページ", s.site, () => site(s)],
     ["音量", s.volume ? level(s.volume) : "", null, change],
     ["画面", `${TURNS[s.rotate]}・${SIZES[s.size]}・文字 ${s.zoom}%`, () => display(s)],
-    ["本体", "更新・再起動・電源・SSH", () => machine(s)],
+    ["本体", "更新・再起動・電源・データ", () => machine(s)],
   ]);
   if (s.error) return screen("設定", close, menu), note(s.error, true), menu.firstChild.focus();
   const button = menu.children[3];
@@ -2440,25 +2449,33 @@ function dark(times, up) {
 function machine(s, focus = 1) {
   const up = () => home("", false, 5);
   const here = at => () => machine(s, at);
-  const ssh = async () => {
-    const r = await ask("ssh", !s.ssh);
-    s = await ask("status");
-    here(4)();
-    note(r.error || `SSH を${s.ssh ? "オンに" : "オフに"}しました。`, !!r.error);
-  };
   const menu = list([
     ["← 戻る", "", up],
     ["最新版に更新する", newest || "", () => sure("最新版に更新しますか？", "更新する", "数分かかり、終わると自動で再起動します。URL や Wi-Fi はそのままです。", here(1), update)],
     ["再起動する", "", () => sure("再起動しますか？", "再起動する", "", here(2), () => power("reboot", "再起動しています…", here(2)))],
     ["電源を切る", "", () => sure("電源を切りますか？", "電源を切る", "", here(3), () => power("poweroff", "電源を切っています…", here(3)))],
-    ["SSH（ほかのパソコンからの操作）", s.ssh ? "オン" : "オフ", () => s.ssh
-      ? sure("SSH をオフにしますか？", "オフにする", "ほかのパソコンから入れなくなります。この画面から、またオンにできます。", here(4), ssh) : ssh()],
+    ["ブラウザのデータを消す", "", () => data(here(4))],
     ["出荷時の状態に戻す", "", () => sure("出荷時の状態に戻しますか？", "消して再起動する",
-      "消えるもの: 開くページの URL、登録した Wi-Fi、ページのログイン状態、解像度・文字の大きさ・夜の設定・音量\n残るもの: 名前、画面の向き、public_html の中身、SSH の設定\n消したものは、元に戻せません。", here(5),
+      "消えるもの: 開くページの URL、登録した Wi-Fi、ページのログイン状態、解像度・文字の大きさ・夜の設定・音量\n残るもの: 名前、画面の向き、public_html の中身\n消したものは、元に戻せません。", here(5),
       () => power("reset", "消しています…", here(5)))],
   ]);
   screen("本体", up, menu);
   menu.children[focus].focus();
+}
+
+// ページの表示がおかしいときや、ログインをやり直したいとき
+function data(up) {
+  const back = () => data(up);
+  const clear = what => async () => { await ask("clear", what); close(); };
+  const menu = list([
+    ["← 戻る", "", up],
+    ["キャッシュだけ消す", "ログインは残る", clear("cache")],
+    ["全部消す", "ログインも消える", () => sure("ブラウザのデータを全部消しますか？", "全部消す",
+      "消えるもの: キャッシュ、Cookie、ログイン状態、ページが端末に保存したデータ\n残るもの: 開くページの URL、Wi-Fi、画面などの設定\n消したものは、元に戻せません。", back, clear("all"))],
+  ]);
+  screen("ブラウザのデータを消す", up, menu);
+  note("古い表示が直らないときは「キャッシュだけ消す」を選びます。消した後、ページを開き直します。");
+  menu.children[1].focus();
 }
 
 async function power(what, title, up) {
@@ -2662,15 +2679,12 @@ EOF
   # 設定ページから、管理者の権限で変えるもの
   put 755 "$LIB/system" <<'EOF'
 #!/bin/bash
-# system ssh on / off    SSH を使えるようにする、止める
 # system rotate 90       起動中の文字の画面の向きを変える
 # system urls            前に開いていた URL を出す
 # system urls forget 2   2 番目の URL を忘れる。番号がなければ全部
 set -e
 
 case "$1 $2" in
-  "ssh on") raspi-config nonint do_ssh 0 ;;
-  "ssh off") raspi-config nonint do_ssh 1 ;;
   "urls ") cat /var/lib/kiosk/urls 2>/dev/null || true ;;
   "urls forget")
     if [[ ${3:-} =~ ^[1-5]$ ]]; then sed -i "$3d" /var/lib/kiosk/urls; else rm -f /var/lib/kiosk/urls; fi
