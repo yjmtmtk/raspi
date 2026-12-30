@@ -383,6 +383,8 @@ MAX_MISSES = 4  # 続けてこの回数返事がなければ、固まったと�
 
 FLAGS = [
     "--ozone-platform=wayland",
+    # これがないと、カメラを PipeWire 経由で探し、必要な部品 (xdg-desktop-portal) がないので 1 つも見つからない
+    "--disable-features=WebRtcPipeWireCamera",
     "--kiosk",
     "--noerrdialogs",
     "--password-store=basic",
