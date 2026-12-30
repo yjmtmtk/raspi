@@ -36,7 +36,7 @@ quote() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
 
 main() {
   URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY=JP NAME=""
-  local card custom="" key="" pub again tmp zone
+  local card custom="" key="" remote="" pub again tmp zone
 
   tmp=$(mktemp -d)
   # shellcheck disable=SC2064
@@ -68,10 +68,16 @@ main() {
   # 前回の答えは出さない。Enter だけで 2 枚目を作っても、同じ名前にならないようにする
   [ -n "$custom" ] || ask NAME "ラズパイの名前 (Enter = 1 台ごとに違う名前を自動で付ける)"
   check
+  if [ -z "$custom" ]; then
+    echo
+    echo "あとから、この Mac の SSH で中に入って、直したり調べたりできるようにしますか?"
+    ask remote "人に渡しきる端末なら n (Enter = はい / n = SSH を使わない)"
+    case "$remote" in n | N | no) remote="" ;; *) remote=1 ;; esac
+  fi
   save
 
   if [ -z "$custom" ]; then
-    find_key
+    [ -z "$remote" ] || find_key
     zone=$(readlink /etc/localtime 2>/dev/null | sed -n 's#.*/zoneinfo/##p')
     write_user_data "${zone:-Asia/Tokyo}" >"$tmp/user-data"
     write_network >"$tmp/network-config"
@@ -114,8 +120,8 @@ main() {
   if [ -n "$NAME" ]; then
     # 書き直した microSD は鍵が変わるので、前のものを忘れておく
     ssh-keygen -R "$NAME.local" >/dev/null 2>&1 || true
-    echo "中に入りたいときは: ssh pi@$NAME.local"
-  elif [ -z "$custom" ]; then
+    [ -z "$remote" ] || echo "中に入りたいときは: ssh pi@$NAME.local"
+  elif [ -n "$remote" ]; then
     echo "名前は kiosk-1a2b3c のように付きます。導入中のテレビに、中に入るためのコマンドと一緒に出ます。"
   fi
 }
@@ -254,7 +260,7 @@ $MARK
 ${NAME:+hostname: $NAME
 }manage_etc_hosts: true
 timezone: $1
-enable_ssh: true
+enable_ssh: $([ -n "$remote" ] && echo true || echo false)
 ssh_pwauth: false
 users:
 - name: pi
@@ -262,9 +268,8 @@ users:
   lock_passwd: true
   groups: [adm, dialout, cdrom, audio, users, sudo, video, games, plugdev, input, gpio, spi, i2c, netdev, render]
   sudo: "ALL=(ALL) NOPASSWD:ALL"
-  ssh_authorized_keys:
-  - $(quote "$key")
 EOF
+  [ -z "$remote" ] || printf '  ssh_authorized_keys:\n  - %s\n' "$(quote "$key")"
 }
 
 write_network() {
@@ -350,7 +355,9 @@ screen() {
 where() {
   local ip
   ip=$(ip -4 -o addr show scope global 2>/dev/null | awk '{sub("/.*", "", $4); print $4; exit}')
-  [ -z "$ip" ] || echo "ssh $user@$(hostname).local   (or $ip)"
+  if [ -n "$ip" ] && systemctl is-active -q ssh; then
+    echo "ssh $user@$(hostname).local   (or $ip)"
+  fi
 }
 
 wait_network() {
