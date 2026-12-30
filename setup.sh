@@ -386,6 +386,7 @@ FLAGS = [
     # これがないと、カメラを PipeWire 経由で探し、必要な部品 (xdg-desktop-portal) がないので 1 つも見つからない
     "--disable-features=WebRtcPipeWireCamera",
     "--kiosk",
+    "--hide-scrollbars",  # 見た目だけ消す。スクロールはできる
     "--noerrdialogs",
     "--password-store=basic",
     "--autoplay-policy=no-user-gesture-required",
