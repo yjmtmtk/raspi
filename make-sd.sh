@@ -108,7 +108,7 @@ main() {
     ssh-keygen -R "$NAME.local" >/dev/null 2>&1 || true
     echo "中に入りたいときは: ssh pi@$NAME.local"
   elif [ -z "$custom" ]; then
-    echo "名前は kiosk-1a2b のように付きます。導入中のテレビに、中に入るためのコマンドと一緒に出ます。"
+    echo "名前は kiosk-1a2b3c のように付きます。導入中のテレビに、中に入るためのコマンドと一緒に出ます。"
   fi
 }
 
@@ -368,7 +368,7 @@ set_name() {
   [ "$(hostname)" = raspberrypi ] || return 0
   id=$(tr -d '\0' 2>/dev/null </proc/device-tree/serial-number)
   id=${id:-$(cat /etc/machine-id)}
-  raspi-config nonint do_hostname "kiosk-${id: -4}"
+  raspi-config nonint do_hostname "kiosk-${id: -6}"
   systemctl try-restart avahi-daemon
   log "name: $(hostname)"
 }
