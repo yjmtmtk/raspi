@@ -1090,10 +1090,8 @@ EOF
 HandlePowerKey=ignore
 HandlePowerKeyLongPress=poweroff
 EOF
-  # 誤って押しやすい無線リモコン。OS の電源ボタンとしては扱わない
-  put 644 /etc/udev/rules.d/99-disable-remote-power.rules <<'EOF'
-ACTION=="add", SUBSYSTEM=="input", ATTRS{idVendor}=="1915", ATTRS{idProduct}=="1025", TAG-="power-switch"
-EOF
+  # 以前はここで、特定のリモコンの電源ボタンだけを止めていた。今はどの機器でも kiosk-power が受けるので、残っていれば消す
+  sudo rm -f /etc/udev/rules.d/99-disable-remote-power.rules
 }
 
 # cmdline.txt のうち、この設定が扱う単語
