@@ -114,7 +114,7 @@ current_rotate() {
 }
 
 setup() {
-  local rotate=${1:-$(current_rotate)} url=${2:-} welcome="" kernel_rotate model self free
+  local rotate=${1:-$(current_rotate)} url=${2:-} kernel_rotate model self free
 
   STEPS=6
   step "確認" "Checking"
@@ -163,8 +163,6 @@ setup() {
   echo "$STATE に保存しました"
 
   step "起動スクリプト" "Installing the kiosk"
-  # 使い方のページのままなら、後で新しいものに替える
-  ! cmp -s "$PUBLIC/index.html" "$LIB/welcome.html" || welcome=1
   if [ -n "$url" ] || [ ! -e "$URL_FILE" ]; then
     echo "$url" | sudo tee "$URL_FILE" >/dev/null
   fi
@@ -195,11 +193,7 @@ setup() {
 
   step "片付け" "Cleaning up"
   commit
-  [ -z "$welcome" ] || sudo rm -f "$PUBLIC/index.html"
-  # 最初は使い方のページを入れておく。自分で置いたものは上書きしない
-  if [ ! -e "$PUBLIC/index.html" ] && [ ! -e "$PUBLIC/index.htm" ]; then
-    put 644 "$PUBLIC/index.html" <"$LIB/welcome.html"
-  fi
+  sudo mkdir -p "$PUBLIC"
   # 中身は $SETUP に入ったので、ダウンロードしたものは消す。git で管理しているものは残す
   if [[ $self != "$SETUP" && ${self##*/} == setup*.sh ]] && ! in_git "${self%/*}"; then
     rm -f -- "$self" && echo "$self を消しました (次からは kiosk コマンドを使います)"
@@ -211,7 +205,6 @@ setup() {
 }
 
 undo() {
-  local welcome=""
   STEPS=3
   exists "$BEFORE" || die "控えがないので戻せません (まだ導入していないか、すでに戻してあります)"
 
@@ -219,7 +212,6 @@ undo() {
   save "$RUN"
   CHANGED=1
 
-  ! cmp -s "$PUBLIC/index.html" "$LIB/welcome.html" || welcome=1
   step "キオスクにする前の状態に戻す"
   restore "$BEFORE" undo
   echo "戻しました"
@@ -227,8 +219,6 @@ undo() {
   step "片付け"
   commit
   sudo rm -rf "$STATE"
-  # 使い方のページのままなら消す。自分で置いたものは残す
-  [ -z "$welcome" ] || sudo rm -f "$PUBLIC/index.html"
   [ ! -d "$PUBLIC" ] || sudo rmdir --ignore-fail-on-non-empty "$PUBLIC"
 
   echo
@@ -1429,7 +1419,7 @@ LC_ALL=C awk -v level="$level" -v muted="$muted" 'BEGIN { printf "%d%s\n", level
 EOF
 }
 
-# URL が空のとき、最初に出る使い方のページ。受け取った人がテレビで読むので、大きな字で 1 画面に収める
+# URL も public_html の中も空のときに出る、使い方のページ。受け取った人がテレビで読むので、大きな字で 1 画面に収める
 write_welcome() {
   put 644 "$LIB/welcome.html" <<'EOF'
 <!doctype html>
@@ -1459,7 +1449,7 @@ write_welcome() {
 <header>
   <div>
     <h1>このラズパイの使い方</h1>
-    <p>電源を入れると、決めたページを全画面で開きます。<br>いまは、microSD に入っているこの説明を開いています。</p>
+    <p>電源を入れると、決めたページを全画面で開きます。<br>まだ何も決めていないので、この説明が出ています。</p>
   </div>
   <figure>
     <svg class="qr" viewBox="0 0 33 33" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h33v33h-33z"/><path d="M2 2h7v1h-7zM10 2h1v1h-1zM13 2h5v1h-5zM21 2h2v1h-2zM24 2h7v1h-7zM2 3h1v1h-1zM8 3h1v1h-1zM10 3h1v1h-1zM12 3h2v1h-2zM15 3h1v1h-1zM18 3h3v1h-3zM24 3h1v1h-1zM30 3h1v1h-1zM2 4h1v1h-1zM4 4h3v1h-3zM8 4h1v1h-1zM11 4h1v1h-1zM14 4h1v1h-1zM18 4h1v1h-1zM21 4h2v1h-2zM24 4h1v1h-1zM26 4h3v1h-3zM30 4h1v1h-1zM2 5h1v1h-1zM4 5h3v1h-3zM8 5h1v1h-1zM10 5h1v1h-1zM16 5h2v1h-2zM19 5h1v1h-1zM21 5h1v1h-1zM24 5h1v1h-1zM26 5h3v1h-3zM30 5h1v1h-1zM2 6h1v1h-1zM4 6h3v1h-3zM8 6h1v1h-1zM11 6h4v1h-4zM16 6h1v1h-1zM18 6h1v1h-1zM21 6h1v1h-1zM24 6h1v1h-1zM26 6h3v1h-3zM30 6h1v1h-1zM2 7h1v1h-1zM8 7h1v1h-1zM11 7h3v1h-3zM15 7h1v1h-1zM17 7h2v1h-2zM20 7h2v1h-2zM24 7h1v1h-1zM30 7h1v1h-1zM2 8h7v1h-7zM10 8h1v1h-1zM12 8h1v1h-1zM14 8h1v1h-1zM16 8h1v1h-1zM18 8h1v1h-1zM20 8h1v1h-1zM22 8h1v1h-1zM24 8h7v1h-7zM10 9h1v1h-1zM12 9h3v1h-3zM17 9h6v1h-6zM2 10h1v1h-1zM4 10h2v1h-2zM7 10h3v1h-3zM11 10h5v1h-5zM17 10h1v1h-1zM19 10h2v1h-2zM24 10h1v1h-1zM27 10h1v1h-1zM29 10h2v1h-2zM5 11h1v1h-1zM7 11h1v1h-1zM9 11h3v1h-3zM13 11h5v1h-5zM21 11h2v1h-2zM24 11h3v1h-3zM30 11h1v1h-1zM3 12h2v1h-2zM6 12h3v1h-3zM10 12h1v1h-1zM12 12h1v1h-1zM15 12h1v1h-1zM18 12h3v1h-3zM23 12h1v1h-1zM25 12h1v1h-1zM28 12h2v1h-2zM2 13h2v1h-2zM12 13h3v1h-3zM18 13h1v1h-1zM21 13h1v1h-1zM23 13h2v1h-2zM26 13h1v1h-1zM30 13h1v1h-1zM3 14h6v1h-6zM10 14h1v1h-1zM12 14h1v1h-1zM16 14h2v1h-2zM19 14h1v1h-1zM21 14h2v1h-2zM27 14h2v1h-2zM2 15h4v1h-4zM11 15h1v1h-1zM13 15h2v1h-2zM16 15h1v1h-1zM18 15h1v1h-1zM21 15h1v1h-1zM24 15h1v1h-1zM28 15h3v1h-3zM2 16h3v1h-3zM7 16h4v1h-4zM13 16h1v1h-1zM15 16h1v1h-1zM17 16h3v1h-3zM21 16h2v1h-2zM24 16h1v1h-1zM28 16h3v1h-3zM3 17h4v1h-4zM9 17h2v1h-2zM16 17h1v1h-1zM18 17h1v1h-1zM21 17h6v1h-6zM29 17h1v1h-1zM5 18h1v1h-1zM7 18h2v1h-2zM16 18h2v1h-2zM21 18h2v1h-2zM26 18h2v1h-2zM29 18h1v1h-1zM3 19h3v1h-3zM7 19h1v1h-1zM9 19h1v1h-1zM11 19h3v1h-3zM16 19h1v1h-1zM18 19h2v1h-2zM25 19h1v1h-1zM27 19h3v1h-3zM2 20h1v1h-1zM4 20h1v1h-1zM6 20h1v1h-1zM8 20h2v1h-2zM12 20h1v1h-1zM15 20h5v1h-5zM22 20h1v1h-1zM24 20h3v1h-3zM28 20h1v1h-1zM4 21h1v1h-1zM7 21h1v1h-1zM9 21h2v1h-2zM15 21h2v1h-2zM19 21h2v1h-2zM24 21h3v1h-3zM28 21h1v1h-1zM3 22h1v1h-1zM5 22h6v1h-6zM12 22h1v1h-1zM14 22h7v1h-7zM22 22h7v1h-7zM10 23h2v1h-2zM13 23h1v1h-1zM18 23h1v1h-1zM22 23h1v1h-1zM26 23h5v1h-5zM2 24h7v1h-7zM10 24h3v1h-3zM16 24h1v1h-1zM21 24h2v1h-2zM24 24h1v1h-1zM26 24h2v1h-2zM29 24h1v1h-1zM2 25h1v1h-1zM8 25h1v1h-1zM10 25h2v1h-2zM15 25h2v1h-2zM18 25h1v1h-1zM22 25h1v1h-1zM26 25h2v1h-2zM30 25h1v1h-1zM2 26h1v1h-1zM4 26h3v1h-3zM8 26h1v1h-1zM11 26h4v1h-4zM17 26h3v1h-3zM22 26h5v1h-5zM28 26h2v1h-2zM2 27h1v1h-1zM4 27h3v1h-3zM8 27h1v1h-1zM10 27h1v1h-1zM12 27h4v1h-4zM17 27h3v1h-3zM21 27h1v1h-1zM23 27h1v1h-1zM25 27h3v1h-3zM30 27h1v1h-1zM2 28h1v1h-1zM4 28h3v1h-3zM8 28h1v1h-1zM10 28h1v1h-1zM14 28h2v1h-2zM22 28h1v1h-1zM25 28h1v1h-1zM28 28h1v1h-1zM30 28h1v1h-1zM2 29h1v1h-1zM8 29h1v1h-1zM12 29h2v1h-2zM22 29h2v1h-2zM25 29h1v1h-1zM27 29h1v1h-1zM29 29h1v1h-1zM2 30h7v1h-7zM10 30h1v1h-1zM12 30h1v1h-1zM14 30h1v1h-1zM18 30h1v1h-1zM20 30h5v1h-5zM29 30h1v1h-1z"/></svg>
@@ -1472,7 +1462,7 @@ write_welcome() {
     <h2>自分のページを出す</h2>
     <ol>
       <li>電源を切り、microSD をパソコンに挿す
-      <li><code>bootfs</code> の <code>public_html</code> を開き、<code>index.html</code> を自分のものに置き換える
+      <li><code>bootfs</code> の <code>public_html</code> に、自分の <code>index.html</code> を置く
       <li>microSD を戻して、電源を入れる
     </ol>
   </section>
