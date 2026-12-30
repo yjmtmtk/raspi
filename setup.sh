@@ -17,7 +17,7 @@
 set -Eeuo pipefail
 
 URL_FILE=/boot/firmware/kiosk_url.txt # 空なら、PUBLIC の中のページを開く
-PUBLIC=/boot/firmware/public_html # microSD をパソコンに挿しても見える場所
+PUBLIC=/boot/firmware/public_html # microSD をパソコンに挿しても見える場所。専用の領域 (make-sd.sh) があるときは /srv/public_html を使う
 CMDLINE=/boot/firmware/cmdline.txt
 AUTOLOGIN=/etc/systemd/system/getty@tty1.service.d/autologin.conf
 LIB=/usr/local/lib/kiosk
@@ -197,7 +197,7 @@ setup() {
 
   step "片付け" "Cleaning up"
   commit
-  sudo mkdir -p "$PUBLIC"
+  grep -q " /srv/public_html " /etc/fstab || sudo mkdir -p "$PUBLIC"
   # 中身は $SETUP に入ったので、ダウンロードしたものは消す。git で管理しているものは残す
   if [[ $self != "$SETUP" && ${self##*/} == setup*.sh ]] && ! in_git "${self%/*}"; then
     rm -f -- "$self" && echo "$self を消しました (次からは kiosk コマンドを使います)"
@@ -434,6 +434,7 @@ from urllib.parse import urlsplit
 URL_FILE = Path(os.environ.get("KIOSK_URL_FILE", "/boot/firmware/kiosk_url.txt"))
 # URL が空のときは、ここに置いたページを自分で配って開く。ほかの機器からは見えない
 PUBLIC = Path(os.environ.get("KIOSK_PUBLIC", "/boot/firmware/public_html"))
+DRIVE = Path("/srv/public_html")  # microSD に専用の領域 (PUBLIC_HTML) を作った端末では、こちらだけを使う
 WELCOME = "/usr/local/lib/kiosk/welcome.html"  # index.html がないときに出す、使い方のページ
 PORT = 8080
 LOCAL = f"http://localhost:{PORT}/"
@@ -569,8 +570,26 @@ def wait_for_site():
     log(f"サイトにつながらないまま開きます: {reason}")
 
 
+def find_pages():
+    """ページのある場所を決める。専用の領域があれば、使えるようになるのを待つ"""
+    global PUBLIC, WELCOME
+    if f" {DRIVE} " not in Path("/etc/fstab").read_text():
+        return
+    for _ in range(300):
+        if DRIVE.is_mount():
+            break
+        time.sleep(0.1)
+    else:
+        log("microSD の PUBLIC_HTML を開けません")
+    PUBLIC = DRIVE
+    # 使い方のページにも、この端末で使う場所を書く
+    text = Path(WELCOME).read_text().replace("<code>bootfs</code> の <code>public_html</code> に、", "<code>PUBLIC_HTML</code> というドライブに、")
+    WELCOME = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "kiosk-welcome.html")
+    Path(WELCOME).write_text(text)
+
+
 class Pages(http.server.SimpleHTTPRequestHandler):
-    """PUBLIC の中身を返す。標準のものに、動画の頭出しに要る「途中から」(Range) を足している"""
+    """public_html の中身を返す。標準のものに、動画の頭出しに要る「途中から」(Range) を足している"""
 
     protocol_version = "HTTP/1.1"
     left = None  # 途中から送るときの、残りの大きさ
@@ -646,6 +665,7 @@ server = None
 def serve_pages():
     global server
     if server is None:
+        find_pages()
         try:
             server = PageServer(("127.0.0.1", PORT), Pages)
         except OSError as e:
@@ -1995,6 +2015,7 @@ def screen_choice():
 def status():
     url = browser.read_url()
     disk = shutil.disk_usage("/")
+    pages = shutil.disk_usage("/srv/public_html") if os.path.ismount("/srv/public_html") else None
     installed = time.localtime(os.path.getmtime(f"{LIB}/setup.sh"))
     chromium = run("dpkg-query", "-W", "-f", "${Version}", "chromium").stdout.split(".")[0]
     return {
@@ -2011,6 +2032,7 @@ def status():
             ["ネットワーク", network()],
             ["IP アドレス", browser.local_ip() or "なし"],
             ["microSD の空き", f"{disk.free / 1e9:.0f} GB / {disk.total / 1e9:.0f} GB"],
+            *([["PUBLIC_HTML の空き", f"{pages.free / 1e9:.1f} GB / {pages.total / 1e9:.0f} GB"]] if pages else []),
             ["バージョン", f"{time.strftime('%Y-%m-%d', installed)} に導入 / Chromium {chromium}"],
         ],
     }
