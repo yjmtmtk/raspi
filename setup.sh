@@ -404,6 +404,52 @@ FLAGS = [
     "--disable-blink-features=AutomationControlled",
 ]
 
+# 開いたページの中で動かし、ブラウザのショートカットだけを止める。キーは先にページに届く
+GUARD = r"""
+(() => {
+  // 入力欄の編集に使うものだけは、ブラウザに任せる
+  const EDIT = /^([acvxzybi]|arrow.*|home|end|backspace|delete|insert|enter)$/;
+  const EDIT_SHIFT = /^([vz]|arrow.*|home|end)$/;
+  const BROWSER = /^(f\d+|browser(?!back$).*|launch.*|print|printscreen|new|open|close|save|zoom.*|find|help)$/;
+  const isShortcut = e => {
+    const key = (e.key || "").toLowerCase();
+    if (/^(control|shift|alt|meta|altgraph)$/.test(key)) return false;
+    if (e.altKey || e.metaKey) return true;
+    if (e.ctrlKey) return !(e.shiftKey ? EDIT_SHIFT : EDIT).test(key);
+    return BROWSER.test(key) || (e.shiftKey && key === "escape");
+  };
+  const opensWindow = e => {
+    const link = e.composedPath().find(n => n.localName === "a" && n.href);
+    return link && (e.button === 1 || e.ctrlKey || e.shiftKey || e.metaKey) ? link : null;
+  };
+  // ページの処理が先に動くよう、最後に止める。ページが途中で伝わるのを止めたときは、そこで止める
+  const block = (type, match) => {
+    addEventListener(type, e => {
+      if (!match(e)) return;
+      for (const name of ["stopPropagation", "stopImmediatePropagation"]) {
+        const original = e[name];
+        e[name] = function () { e.preventDefault(); original.call(e); };
+      }
+    }, true);
+    addEventListener(type, e => { if (match(e)) e.preventDefault(); });
+  };
+  block("keydown", isShortcut);
+  block("contextmenu", () => true);
+  // Shift+Enter などでリンクを開くと別の窓が出る。同じ窓で開き直す
+  addEventListener("click", e => {
+    const link = opensWindow(e);
+    if (!link || e.defaultPrevented) return;
+    e.preventDefault();
+    setTimeout(() => link.click()); // Enter で押している最中は、重ねて押せない
+  });
+  block("auxclick", opensWindow);
+  // Ctrl とホイールの拡大。ふだんのスクロールを遅くしないよう、Ctrl を押している間だけ見る
+  const noZoom = e => e.preventDefault();
+  addEventListener("keydown", e => { if (e.key === "Control") addEventListener("wheel", noZoom, { passive: false }); }, true);
+  addEventListener("keyup", e => { if (e.key === "Control") removeEventListener("wheel", noZoom); }, true);
+})();
+"""
+
 
 def log(message):
     print(message, flush=True)
@@ -551,12 +597,13 @@ class Browser:
             self.dialog = True
         elif method == "Page.javascriptDialogClosed":
             self.dialog = False
+        elif method == "Target.attachedToTarget" and message["params"]["targetInfo"]["type"] == "iframe":
+            self.guard(message["params"]["sessionId"])  # ほかのサイトのページが、中に埋め込まれている
         elif method == "Target.detachedFromTarget" and message["params"].get("sessionId") == self.session:
             self.session, self.dialog = None, False
         return message
 
-    def call(self, method, params=None, session=None):
-        """命令を送って返事を待つ。時間内に返事がなければ None"""
+    def send(self, method, params=None, session=None):
         self.next_id += 1
         message = {"id": self.next_id, "method": method, "params": params or {}}
         if session:
@@ -565,10 +612,21 @@ class Browser:
             os.write(self.tx, json.dumps(message).encode() + b"\0")
         except BrokenPipeError:
             raise Gone from None
+
+    def guard(self, session):
+        """ショートカットを止める。いま開いているページにも、この後に開くページにも効く"""
+        self.send("Page.enable", session=session)
+        self.send("Page.addScriptToEvaluateOnNewDocument", {"source": GUARD, "runImmediately": True}, session)
+        self.send("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True}, session)
+
+    def call(self, method, params=None, session=None):
+        """命令を送って返事を待つ。時間内に返事がなければ None"""
+        self.send(method, params, session)
+        wanted = self.next_id
         deadline = time.monotonic() + ANSWER_WITHIN
         while (left := deadline - time.monotonic()) > 0:
             answer = self.receive(left)
-            if answer and answer.get("id") == self.next_id:
+            if answer and answer.get("id") == wanted:
                 return answer
             if self.crashed or self.dialog:
                 break
@@ -592,7 +650,7 @@ class Browser:
             self.session = (answer or {}).get("result", {}).get("sessionId")
             if self.session is None:
                 return None
-            self.call("Page.enable", session=self.session)
+            self.guard(self.session)
         answer = self.call("Runtime.evaluate", {"expression": "location.href", "returnByValue": True}, self.session)
         if answer is None:
             return None
@@ -619,6 +677,10 @@ class Browser:
 def watch(browser, home):
     """開き直す必要が出るまで見張り、その理由を返す"""
     misses = errors = 0
+    for _ in range(20):  # ページができたら、すぐにショートカットを止める
+        browser.rest(0.5)
+        if browser.crashed or browser.look() is not None:
+            break
     while True:
         browser.rest(CHECK_EVERY)
         if browser.crashed:
@@ -1190,6 +1252,9 @@ seat seat0 hide_cursor 3000
 output * mode 1920x1080 scale 1$transform
 exec systemd-cat -t kiosk /usr/local/bin/kiosk-screen watch
 
+# Ctrl+Alt+F2 などで、文字の画面に切り替わらないようにする
+input type:keyboard xkb_options srvrkeys:none
+
 # 電源ボタン。ページがキーを独り占めしていても効くようにする
 bindsym --inhibited --no-repeat XF86PowerOff exec /usr/local/bin/kiosk-power
 
@@ -1281,6 +1346,10 @@ EOF
 [Login]
 HandlePowerKey=ignore
 HandlePowerKeyLongPress=poweroff
+# キーボードのスリープや再起動のキーで止まらないように
+HandleSuspendKey=ignore
+HandleHibernateKey=ignore
+HandleRebootKey=ignore
 EOF
   # 以前はここで、特定のリモコンの電源ボタンだけを止めていた。今はどの機器でも kiosk-power が受けるので、残っていれば消す
   sudo rm -f /etc/udev/rules.d/99-disable-remote-power.rules
