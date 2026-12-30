@@ -35,15 +35,18 @@ ask() {
 quote() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
 
 main() {
-  URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY=JP NAME=""
-  local card custom="" key="" remote="" pub again tmp zone
+  URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY=JP NAME="" PAGES=""
+  local card size pages=0 new="" custom="" key="" remote="" pub again tmp zone
 
   tmp=$(mktemp -d)
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" EXIT
 
   card=$(find_card)
-  echo "microSD: $card"
+  size=$(card_size "$card")
+  # まだ一度も起動していないか。起動した後では、Linux がもうカードの全体に広がっている
+  if grep -qE ' resize( |$)' "$card/cmdline.txt" || [ -f "$card/kiosk-setup/settings" ]; then new=1; fi
+  echo "microSD: $card${size:+ (${size}GB)}"
   # Imager の設定画面で決めたものがあれば、それを使う
   if grep -qE '^(users|user):' "$card/user-data" && ! grep -qF "$MARK" "$card/user-data"; then
     custom=1
@@ -74,6 +77,7 @@ main() {
     ask remote "人に渡しきる端末なら n (Enter = はい / n = SSH を使わない)"
     case "$remote" in n | N | no) remote="" ;; *) remote=1 ;; esac
   fi
+  choose_pages
   save
 
   if [ -z "$custom" ]; then
@@ -85,7 +89,7 @@ main() {
   fi
   write_vendor >"$tmp/vendor-data"
   write_firstboot >"$tmp/firstboot.sh"
-  printf '%s\n%s\n%s\n' "$ROTATE" "$URL" "$([ -n "$custom" ] && echo - || echo "$COUNTRY")" >"$tmp/settings"
+  printf '%s\n' "$ROTATE" "$URL" "$([ -n "$custom" ] && echo - || echo "$COUNTRY")" "$pages" >"$tmp/settings"
 
   echo
   echo "microSD に書いています..."
@@ -98,6 +102,11 @@ main() {
     put "$tmp/network-config" "$card/network-config"
     put "$tmp/meta-data" "$card/meta-data"
   fi
+  if [ -n "$new" ]; then
+    # resize があると、Linux がカードの全体に広がる。分けるときは外し、代わりに firstboot.sh が広げる
+    sed -E "s/ resize( |\$)/\\1/; $([ "$pages" -gt 0 ] || echo '1s/$/ resize/')" "$card/cmdline.txt" >"$tmp/cmdline.txt"
+    put "$tmp/cmdline.txt" "$card/cmdline.txt"
+  fi
   # これがあると導入が始まるので、最後に書く
   put "$tmp/vendor-data" "$card/vendor-data"
   sync
@@ -107,6 +116,7 @@ main() {
     [ "$(uname)" != Darwin ] || open "$card/public_html" || true
     echo "書き終わりました。microSD の public_html に index.html などのページを置いてください。何も置かなければ、使い方のページが出ます。"
     echo "置いたら、取り出してから抜いてください。ページは、導入した後でも置き換えられます。"
+    [ "$pages" -eq 0 ] || echo "入りきらない大きいファイルは、導入が終わってから、PUBLIC_HTML というドライブに置いてください。"
   elif [ "$(uname)" = Darwin ]; then
     diskutil eject "$card" >/dev/null || die "取り出せませんでした。Finder で取り出してから抜いてください"
     echo "取り出しました。microSD を抜いて大丈夫です。"
@@ -146,6 +156,47 @@ find_card() {
   [ -f "$found/kernel8.img" ] || die "この microSD は 64-bit の Raspberry Pi OS ではありません"
   [ -w "$found" ] || die "microSD に書き込めません。書き込み禁止のつまみを確かめてください"
   echo "$found"
+}
+
+# カードの大きさ (GB)。分からなければ何も出さない
+card_size() {
+  local disk bytes=""
+  if [ "$(uname)" = Darwin ]; then
+    disk=$(diskutil info "$1" 2>/dev/null | sed -n 's/^ *Part of Whole: *//p')
+    [ -z "$disk" ] || bytes=$(diskutil info "$disk" | sed -n 's/^ *Disk Size:.*(\([0-9]*\) Bytes).*/\1/p')
+  else
+    disk=$(lsblk -no PKNAME "$(findmnt -no SOURCE "$1")" 2>/dev/null) || true
+    [ -z "$disk" ] || bytes=$(lsblk -bdno SIZE "/dev/$disk")
+  fi
+  [ -z "$bytes" ] || echo $((bytes / 1000000000))
+}
+
+# パソコンから見える専用の領域 (public_html) の大きさを決める。残りを Linux が使う
+choose_pages() {
+  local typed max
+  if [ -z "$new" ] || [ -z "$size" ] || [ "$size" -lt 14 ]; then return 0; fi
+  max=$((size - 8)) # Linux は、導入した後の更新の余裕も見て 8GB は要る
+  if [ -z "$PAGES" ] || [ "$PAGES" -gt "$max" ]; then
+    # Linux には 16GB あれば足りる。小さいカードでは、分けないのを標準にする
+    PAGES=$((size >= 28 ? size - 16 : 0))
+  fi
+  echo
+  echo "microSD の一部を、パソコンからページや動画を入れられる専用の領域 (PUBLIC_HTML) にできます。"
+  echo "ネットワークのページだけを開くなら、0 にします。残りは Linux が使います。"
+  while :; do
+    ask typed "PUBLIC_HTML の大きさ (0 から $max GB)" "$PAGES"
+    if [[ $typed =~ ^[0-9]{1,5}$ ]] && [ "$((10#$typed))" -le "$max" ]; then
+      PAGES=$((10#$typed))
+      break
+    fi
+    echo "0 から $max までの数字を入れてください。"
+  done
+  pages=$PAGES
+  if [ "$pages" -gt 0 ]; then
+    echo "PUBLIC_HTML に ${pages}GB、Linux に $((size - pages))GB を使います。"
+  else
+    echo "分けずに、全部を Linux が使います。"
+  fi
 }
 
 questions() {
@@ -223,6 +274,7 @@ load() {
       SSID) SSID=$value ;;
       WIFI_PASSWORD) WIFI_PASSWORD=$value ;;
       COUNTRY) COUNTRY=$value ;;
+      PAGES) PAGES=$value ;;
     esac
   done <"$SAVED"
 }
@@ -230,7 +282,7 @@ load() {
 # 本人だけが読めるファイルに覚える (umask 077)
 save() {
   mkdir -p "$(dirname "$SAVED")"
-  printf '%s\n' "URL=$URL" "ROTATE=$ROTATE" "SSID=$SSID" "WIFI_PASSWORD=$WIFI_PASSWORD" "COUNTRY=$COUNTRY" >"$SAVED"
+  printf '%s\n' "URL=$URL" "ROTATE=$ROTATE" "SSID=$SSID" "WIFI_PASSWORD=$WIFI_PASSWORD" "COUNTRY=$COUNTRY" "PAGES=$PAGES" >"$SAVED"
 }
 
 # SSH はパスワードを使わず、この Mac の鍵で入る
@@ -319,9 +371,11 @@ DIR=/boot/firmware/kiosk-setup
 LOG=/boot/firmware/kiosk-log.txt
 UNIT=/etc/systemd/system/kiosk-firstboot.service
 SUDOERS=/etc/sudoers.d/zz-kiosk-firstboot
+PUBLIC=/srv/public_html
 VT=7
 
 if [ "$1" = start ]; then
+  cp "$0" /run/kiosk-firstboot.sh # so that /boot/firmware can be unmounted while it runs
   cat >$UNIT <<UNIT
 [Unit]
 Description=Install the kiosk on first boot
@@ -329,7 +383,7 @@ Wants=network-online.target
 
 [Service]
 Type=exec
-ExecStart=/bin/bash $DIR/firstboot.sh run
+ExecStart=/bin/bash /run/kiosk-firstboot.sh run
 StandardInput=tty-force
 StandardOutput=tty
 StandardError=journal
@@ -388,6 +442,49 @@ set_name() {
   log "name: $(hostname)"
 }
 
+# Give the last $pages GB to an exFAT partition that a Mac or PC can open, and the rest to Linux.
+# Every step can be repeated after a power failure. The line in fstab means that it is finished
+split_card() {
+  local root disk part start first
+  ! grep -q " $PUBLIC " /etc/fstab || return 0
+  root=$(findmnt -no SOURCE /)
+  disk=/dev/$(lsblk -no PKNAME "$root")
+  part=${root%2}3
+  start=$((($(blockdev --getsz "$disk") - pages * 1000000000 / 512) / 8192 * 8192))
+  first=$(cat "/sys/class/block/${root##*/}/start")
+  if [ ! -b "$part" ]; then
+    echo "$start,+,7" | sfdisk -q --no-reread --append "$disk"
+    partx -a --nr 3 "$disk"
+    udevadm settle
+  fi
+  if [ -b "$part" ]; then
+    echo ",$((start - first))" | sfdisk -q --no-reread -N 2 "$disk"
+  else # Without the partition, use the whole card for Linux
+    echo ",+" | sfdisk -q --no-reread -N 2 "$disk"
+  fi
+  partx -u --nr 2 "$disk"
+  resize2fs "$root" || return 1
+  [ -b "$part" ] || return 1
+  mkfs.exfat -q -L PUBLIC_HTML "$part" && mkdir -p $PUBLIC && mount -t exfat "$part" $PUBLIC || return 1
+  copy_pages || return 1
+  sync
+  echo "PARTUUID=$(blkid -s PARTUUID -o value "$part")  $PUBLIC  exfat  defaults,nofail,noatime  0  0" >>/etc/fstab
+  sync
+  rm -rf /boot/firmware/public_html
+  systemctl daemon-reload
+}
+
+# Move the pages that were put on the microSD before the first boot
+copy_pages() {
+  local boot
+  boot=$(findmnt -no SOURCE /boot/firmware)
+  # Japanese file names can be read only with utf8, which cannot be turned on by a remount
+  if umount /boot/firmware; then
+    mount -t vfat -o utf8 "$boot" /boot/firmware || mount /boot/firmware
+  fi
+  [ ! -d /boot/firmware/public_html ] || cp -r /boot/firmware/public_html/. $PUBLIC/
+}
+
 install() {
   local home line rc
   home=$(getent passwd "$user" | cut -d: -f6)
@@ -414,11 +511,18 @@ install() {
 
 run() {
   local try
-  { read -r rotate; read -r url; read -r country; } <$DIR/settings
+  { read -r rotate; read -r url; read -r country; read -r pages; } <$DIR/settings
   user=$(getent passwd 1000 | cut -d: -f1)
   setfont Uni2-Terminus32x16 2>/dev/null
   screen "Starting..."
   log "start"
+
+  if [ "$pages" -gt 0 ]; then
+    screen "Preparing the microSD..." "" "Please do not turn off the power."
+    split_card >/run/kiosk-split.out 2>&1
+    log "split: $? $(lsblk -no NAME,SIZE,FSTYPE | tr -s ' \n' ' ')"
+    cat /run/kiosk-split.out >>"$LOG"
+  fi
 
   # cloud-init がユーザーと Wi-Fi を用意し終えるまで待つ
   for _ in {1..120}; do

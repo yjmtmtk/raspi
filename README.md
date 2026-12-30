@@ -38,7 +38,7 @@ curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi/main/make-sd.sh | bas
    curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi/main/make-sd.sh | bash
    ```
 
-   URL、向き、Wi-Fi、名前と、後から SSH で入れるようにするかを聞かれます。名前と SSH のほかは Mac に保存するので、2 枚目からは Enter を押すだけです
+   URL、向き、Wi-Fi、名前、後から SSH で入れるようにするか、[ページを置く領域の大きさ](#大きいファイルを置けるようにする)を聞かれます。名前と SSH のほかは Mac に保存するので、2 枚目からは Enter を押すだけです
 
    Wi-Fi の名前は、Mac がつながっているものが最初から入ります。有線 LAN なら `-` を入れます。パスワードは、打ち間違いに気づけるように、打った文字をそのまま表示します。違うパスワードを入れたときは、ラズパイの画面に「Cannot connect to the internet」と出るので、手順 2 からやり直してください
 3. microSD をラズパイに挿し、画面をつないで電源を入れます。ラズパイが最新の `setup.sh` を取ってきて実行し、10 分ほどで、ひとりでにキオスクになります。進み具合は画面に出ます
@@ -171,8 +171,8 @@ kiosk url "https://example.com/signage"
 
 URL を空にすると、microSD の `public_html` フォルダーに置いたページを開きます。ネットワークがなくても表示できます。`public_html` が空のときは使い方のページが出るので、そのまま人に渡せます。
 
-1. ラズパイの電源を切り、microSD をパソコンに挿します。`bootfs` という名前で見えます
-2. その中の `public_html` に、`index.html` と、使う画像や動画を置きます
+1. ラズパイの電源を切り、microSD をパソコンに挿します
+2. `PUBLIC_HTML` というドライブが見えれば、その中に `index.html` と、使う画像や動画を置きます。見えなければ、`bootfs` の中の `public_html` に置きます
 3. microSD をラズパイに戻して、電源を入れます
 
 ほかの URL を開いている端末を切り替えるときは、次を実行します。
@@ -182,13 +182,26 @@ kiosk url -
 ```
 
 - `index.html` を消すと、使い方のページに戻ります
-- ファイルの名前は半角の英数字にします。日本語の名前のファイルは開けません
-- 同じ `bootfs` の `kiosk_url.txt` に URL を 1 行書いても、開くページを変えられます
+- `PUBLIC_HTML` がある端末では、`bootfs` の `public_html` は使いません
+- `bootfs` に置くファイルの名前は半角の英数字にします。日本語の名前のファイルは開けません。`PUBLIC_HTML` では日本語も使えます
+- `bootfs` の `kiosk_url.txt` に URL を 1 行書いても、開くページを変えられます
 - ページは `http://localhost:8080/` で開きます。ラズパイの中だけで使うもので、ほかの機器からは見えません
 - 最初の導入から使うときは、`make-sd.sh` の URL の質問に `-` と答えます
-- 置ける大きさは、`bootfs` の空きまでです。`df -h /boot/firmware` で見られます
-- SSH で差し替えるときは、`sudo` を付けて `/boot/firmware/public_html` に写し、`kiosk url -` で開き直します
+- SSH で差し替えるときは、`sudo` を付けて `/srv/public_html`（`PUBLIC_HTML`）か `/boot/firmware/public_html`（`bootfs`）に写し、`kiosk url -` で開き直します
 - 複製した microSD には、ページも入ります
+
+### 大きいファイルを置けるようにする
+
+`bootfs` に置けるのは、合わせて 400MB ほどまでです。動画などを多く置くときは、`make-sd.sh` で microSD を作るときに、`PUBLIC_HTML` の大きさを GB で答えます。
+
+| 答え | 分け方 |
+| --- | --- |
+| 0 | 分けません。ネットワークのページだけを開くときはこれで足ります。小さいページなら `bootfs` に置けます |
+| 1 以上 | その大きさのドライブを作り、残りを Linux が使います。Linux には 8GB 以上を残します。16GB あれば余裕があります |
+
+- ドライブは、ラズパイの最初の起動で作ります。その前に `bootfs` の `public_html` に置いたものは、自動で移します
+- Mac でも Windows でも開ける形式 (exFAT) です。1 つのファイルが 4GB を超えてもかまいません
+- 大きさは後から変えられません。変えるときは、microSD を作り直します
 
 ## 向きを変える
 
