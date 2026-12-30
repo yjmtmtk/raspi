@@ -1348,8 +1348,11 @@ HandlePowerKey=ignore
 HandlePowerKeyLongPress=poweroff
 # キーボードのスリープや再起動のキーで止まらないように
 HandleSuspendKey=ignore
+HandleSuspendKeyLongPress=ignore
 HandleHibernateKey=ignore
+HandleHibernateKeyLongPress=ignore
 HandleRebootKey=ignore
+HandleRebootKeyLongPress=ignore
 EOF
   # 以前はここで、特定のリモコンの電源ボタンだけを止めていた。今はどの機器でも kiosk-power が受けるので、残っていれば消す
   sudo rm -f /etc/udev/rules.d/99-disable-remote-power.rules
