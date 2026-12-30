@@ -61,8 +61,10 @@ FILES=(
   /usr/local/bin/kiosk-power
   /usr/local/bin/kiosk-maintenance
   /usr/local/bin/kiosk-url
+  /usr/local/bin/kiosk-screen
   "$SETUP"
   "$HOME/.config/sway/config"
+  "$HOME/.config/kiosk-screen"
   "$HOME/.config/wireplumber/wireplumber.conf.d/50-kiosk.conf"
   "$HOME/.bash_profile"
 )
@@ -180,6 +182,7 @@ setup() {
   write_power
   write_maintenance
   write_url
+  write_screen
   write_user_files "$rotate"
   [ "$self" = "$SETUP" ] || put 755 "$SETUP" <"$self"
 
@@ -772,6 +775,7 @@ echo "映像出力:"
 for c in /sys/class/drm/card*-HDMI-A-*; do
   [ -e "$c/status" ] && echo "  ${c##*card?-}: $(cat "$c/status")"
 done
+kiosk-screen | sed 's/^/  いまの表示 /'
 echo "カメラ:"
 for c in /sys/class/video4linux/video*; do
   [[ $(readlink -f "$c/device" 2>/dev/null) == */usb* ]] && cat "$c/name"
@@ -1015,6 +1019,163 @@ fi
 EOF
 }
 
+# 画面の大きさに合わせて、表示の倍率を決めるコマンド
+write_screen() {
+  put 755 /usr/local/bin/kiosk-screen <<'EOF'
+#!/usr/bin/python3 -I
+"""画面の大きさに関わらず、ページからはいつも 1920x1080 (縦なら 1080x1920) に見えるようにする
+
+kiosk-screen        いまの画面の大きさと倍率を見る
+kiosk-screen fhd    フル HD で出す (標準)。出せない画面には、その画面の大きさに縮めて出す
+kiosk-screen 4k     4K の画面には 4K の細かさで出す。4K でない画面では fhd と同じ
+"""
+
+import ctypes
+import fcntl
+import glob
+import json
+import math
+import os
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+CHOICE = Path.home() / ".config/kiosk-screen"
+WIDTH, HEIGHT = 1920, 1080
+
+GETCONNECTOR = 0xC05064A7  # 画面につながる口の情報を読む DRM の命令
+CONNECTOR = struct.Struct("4Q12I")
+MODE = struct.Struct("I10H3I32s")
+PREFERRED, FROM_SCREEN = 1 << 3, 1 << 6  # 画面が勧める大きさ / 画面が自分で伝えてきた大きさ
+INTERLACE = 1 << 4
+
+
+def real_modes(name):
+    """画面が自分で「出せる」と伝えてきた大きさ {(幅, 高さ, mHz): 画面の勧めか}。わからなければ空
+
+    Sway の一覧には cmdline.txt の video= で足した 1920x1080 も混ざるので、カーネルに直接聞く
+    """
+    modes = {}
+    for port in glob.glob(f"/sys/class/drm/card*-{name}"):
+        try:
+            if not Path(port, "edid").read_bytes():
+                continue
+            connector = int(Path(port, "connector_id").read_text())
+            card = os.open("/dev/dri/" + Path(port).name.split("-")[0], os.O_RDWR | os.O_CLOEXEC)
+        except (OSError, ValueError):
+            continue
+        try:
+            ask = [0] * 16
+            ask[8] = connector
+            count = CONNECTOR.unpack(fcntl.ioctl(card, GETCONNECTOR, CONNECTOR.pack(*ask)))[4]
+            if not count:
+                continue
+            room = ctypes.create_string_buffer(MODE.size * count)
+            ask[1], ask[4] = ctypes.addressof(room), count
+            count = min(count, CONNECTOR.unpack(fcntl.ioctl(card, GETCONNECTOR, CONNECTOR.pack(*ask)))[4])
+        except OSError:
+            continue
+        finally:
+            os.close(card)
+        for m in MODE.iter_unpack(room.raw[: MODE.size * count]):
+            clock, width, total_w, height, total_h, flags, kind = m[0], m[1], m[4], m[6], m[9], m[12], m[13]
+            if kind & FROM_SCREEN and not flags & INTERLACE and total_w and total_h:
+                modes[width, height, clock * 1000000 // (total_w * total_h)] = bool(kind & PREFERRED)
+    return modes
+
+
+def pick(modes, real, choice):
+    """使う大きさ (幅, 高さ, mHz) を選ぶ。modes は Sway が出せる大きさ"""
+
+    def best(width, height, among):
+        same = [m for m in among if m[:2] == (width, height)]
+        return min(same, key=lambda m: abs(m[2] - 60000), default=None)
+
+    known = {m: any(m[:2] == r[:2] and abs(m[2] - r[2]) < 100 and p for r, p in real.items())
+             for m in modes if any(m[:2] == r[:2] and abs(m[2] - r[2]) < 100 for r in real)}
+    if not known:  # 画面の情報を読めない。ほとんどの画面で映るフル HD にする
+        return best(WIDTH, HEIGHT, modes)
+    if choice == "4k" and (found := best(3840, 2160, known)):
+        return found
+    return best(WIDTH, HEIGHT, known) or max(known, key=lambda m: (known[m], m[0] * m[1], -abs(m[2] - 60000)))
+
+
+def scale_for(width, height):
+    """ページに 1920x1080 以上が入る、いちばん大きい倍率。Sway が扱える 1/120 きざみにする"""
+    return math.floor(min(width / WIDTH, height / HEIGHT) * 120 + 1e-6) / 120
+
+
+def sway(*args):
+    return subprocess.run(["swaymsg", *args], capture_output=True, text=True)
+
+
+def outputs():
+    try:
+        return [o for o in json.loads(sway("-t", "get_outputs").stdout) if o.get("active") and o.get("current_mode")]
+    except ValueError:
+        return []
+
+
+tried = {}
+
+
+def adjust():
+    try:
+        choice = CHOICE.read_text().strip()
+    except OSError:
+        choice = "fhd"
+    for output in outputs():
+        name, now = output["name"], output["current_mode"]
+        modes = [(m["width"], m["height"], m["refresh"]) for m in output["modes"]]
+        mode = pick(modes, real_modes(name), choice)
+        if mode is None:
+            continue
+        scale = scale_for(*mode[:2])
+        if (now["width"], now["height"], now["refresh"]) == mode and abs(output["scale"] - scale) < 0.001:
+            tried.pop(name, None)
+            continue
+        want = (mode, tuple(modes))
+        if tried.get(name) == want:
+            continue  # 一度頼んでもだめだった。繰り返さない
+        tried[name] = want
+        width, height, refresh = mode
+        print(f"{name}: {width}x{height} 倍率 {scale:.3g} にします", flush=True)
+        sway(f"output {name} mode {width}x{height}@{refresh / 1000:.3f}Hz scale {scale:.7f}")
+
+
+def show():
+    found = outputs()
+    for o in found:
+        mode, page = o["current_mode"], o["rect"]
+        print(f"{o['name']}: {mode['width']}x{mode['height']} {mode['refresh'] / 1000:.0f}Hz、倍率 {o['scale']:.3g}"
+              f" (ページからは {page['width']}x{page['height']})")
+    if not found:
+        print("画面が見つかりません")
+
+
+if "SWAYSOCK" not in os.environ:  # SSH から使うとき
+    socks = sorted(glob.glob(f"/run/user/{os.getuid()}/sway-ipc.*.sock"), key=os.path.getmtime)
+    if socks:
+        os.environ["SWAYSOCK"] = socks[-1]
+
+match sys.argv[1:]:
+    case []:
+        show()
+    case ["4k" | "fhd" as choice]:
+        CHOICE.write_text(choice + "\n")
+        adjust()
+        show()
+    case ["watch"]:  # Sway から動かす。画面をつなぎ替えたら合わせ直す
+        with subprocess.Popen(["swaymsg", "-t", "subscribe", "-m", '["output"]'], stdout=subprocess.PIPE, text=True) as events:
+            adjust()
+            for _ in events.stdout:
+                adjust()
+    case _:
+        sys.exit(__doc__.strip())
+EOF
+}
+
 write_user_files() {
   local transform=""
   [ "$1" = 0 ] || transform=" transform $1"
@@ -1025,7 +1186,9 @@ write_user_files() {
   cat >~/.config/sway/config <<EOF
 seat seat0 hide_cursor 3000
 
+# 起動してすぐはフル HD。出せない画面なら、kiosk-screen がその画面に合わせて直す
 output * mode 1920x1080 scale 1$transform
+exec systemd-cat -t kiosk /usr/local/bin/kiosk-screen watch
 
 # 電源ボタン。ページがキーを独り占めしていても効くようにする
 bindsym --inhibited --no-repeat XF86PowerOff exec /usr/local/bin/kiosk-power
