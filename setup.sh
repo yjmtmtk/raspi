@@ -778,32 +778,136 @@ journalctl -b -t kiosk -t kiosk-tv -n 15 --no-pager -o short 2>/dev/null | sed '
 EOF
 }
 
-# 電源ボタンを押したときの確認。ページが固まっていても使えるよう、ブラウザとは別に出す
+# 電源ボタンを押したときの動き。ページが固まっていても使えるよう、確認はブラウザとは別に出す
 write_power() {
   put 755 /usr/local/bin/kiosk-power <<'EOF'
-#!/bin/bash
-# 上下左右と決定で選び、戻るでやめる。30 秒そのままなら、やめたことにする
+#!/usr/bin/python3 -I
+"""電源ボタンを押したときの動き。本体のボタンもリモコンも同じ
 
-exec 9>"${XDG_RUNTIME_DIR:-/tmp}/kiosk-power.lock"
-flock -n 9 || exit 0 # もう出ている
-export LC_ALL=C.UTF-8 # 日本語の設定がない端末でも、文字を出せるように
+短く押す              確認を出す。最初に選ばれているのは「やめる」
+確認中に短く押す      確認を閉じる。戻る (Esc) でも閉じる
+確認中に 10 秒放置    確認を閉じる。キーを押すと数え直す
+1.5 秒押し続ける      確認が出ていてもいなくても、電源を切る
+"""
 
-keys='[key-bindings]
+import fcntl
+import glob
+import os
+import select
+import struct
+import subprocess
+import sys
+import time
+
+HOLD = 1.5  # 長押しとみなす長さ (秒)
+IDLE = 10  # 放っておくと確認を閉じるまでの長さ (秒)
+EVIOCGKEY = 0x80604518  # いま押されているキーの一覧 (96 バイト) を読む
+EV_KEY = 1
+KEY_POWER = 116
+EVENT = struct.Struct("llHHi")
+
+KEYS = b"""[key-bindings]
 cancel=Escape XF86Back
 execute=Return KP_Enter
 prev=Up Left
 next=Down Right
 cursor-left=none
-cursor-right=none'
+cursor-right=none
+"""
+LOOK = """--width=22 --layer=overlay --font=sans-serif:size=32 --line-height=80
+--horizontal-pad=60 --vertical-pad=40 --inner-pad=24
+--background-color=1c1c1eff --text-color=d0d0d0ff --prompt-color=ffffffff --input-color=ffffffff
+--selection-color=ffffffff --selection-text-color=000000ff
+--border-color=ffffffff --border-width=3 --border-radius=24""".split()
 
-answer=$(printf '%s\n' やめる 電源を切る | timeout 30 fuzzel --dmenu --config=<(echo "$keys") \
-  --prompt='電源を切りますか？' --lines=2 --width=18 --layer=overlay \
-  --font='sans-serif:size=36' --line-height=80 --horizontal-pad=60 --vertical-pad=40 --inner-pad=24 \
-  --background-color=1c1c1eff --text-color=d0d0d0ff --prompt-color=ffffffff --input-color=ffffffff \
-  --selection-color=ffffffff --selection-text-color=000000ff --border-color=ffffffff --border-width=3 --border-radius=24)
+inputs = []
+for path in glob.glob("/dev/input/event*"):
+    try:
+        inputs.append(os.open(path, os.O_RDONLY | os.O_NONBLOCK))
+    except OSError:
+        pass
 
-[ "$answer" = 電源を切る ] || exit 0
-systemctl poweroff || sudo -n systemctl poweroff
+
+def power_is_down():
+    for fd in inputs:
+        try:
+            keys = fcntl.ioctl(fd, EVIOCGKEY, bytes(96))
+        except OSError:  # 途中で抜かれた
+            continue
+        if keys[KEY_POWER // 8] >> KEY_POWER % 8 & 1:
+            return True
+    return False
+
+
+def held():
+    end = time.monotonic() + HOLD
+    while power_is_down():
+        if time.monotonic() >= end:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def key_pressed(wait):
+    """wait 秒の間にキーが押されたか"""
+    pressed = False
+    for fd in select.select(inputs, [], [], wait)[0]:
+        try:
+            data = os.read(fd, EVENT.size * 64)
+        except OSError:
+            inputs.remove(fd)
+            continue
+        pressed |= any(kind == EV_KEY and value for _, _, kind, _, value in EVENT.iter_unpack(data))
+    return pressed
+
+
+def show(prompt, *choices):
+    config = os.memfd_create("fuzzel")
+    os.write(config, KEYS)
+    menu = subprocess.Popen(
+        ["fuzzel", "--dmenu", "--index", f"--config=/proc/self/fd/{config}", f"--prompt={prompt}", f"--lines={len(choices)}", *LOOK],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, pass_fds=[config],
+        env={**os.environ, "LC_ALL": "C.UTF-8"},  # 日本語の設定がない端末でも、文字を出せるように
+    )
+    menu.stdin.write("\n".join(choices))
+    menu.stdin.close()
+    return menu
+
+
+def close_dialog():
+    subprocess.run(["pkill", "-x", "-u", str(os.getuid()), "fuzzel"])
+
+
+def power_off():
+    os.sync()  # 本体のボタンは、押し続けると 5 秒ほどで強制的に切れる。その前に書き込みを済ませる
+    if subprocess.run(["systemctl", "poweroff"]).returncode:
+        subprocess.run(["sudo", "-n", "systemctl", "poweroff"])
+
+
+if held():
+    close_dialog()
+    time.sleep(0.1)
+    show("電源を切ります。指を離してください")
+    power_off()
+    sys.exit()
+
+lock = open(os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "kiosk-power.lock"), "w")
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:  # もう出ているので閉じる
+    close_dialog()
+    sys.exit()
+
+menu = show("電源を切りますか？", f"やめる（{IDLE} 秒で閉じます）", "電源を切る（ボタン長押しでも切れます）")
+last = time.monotonic()
+while menu.poll() is None:
+    if key_pressed(0.1):
+        last = time.monotonic()
+    elif time.monotonic() - last >= IDLE:
+        menu.terminate()
+        menu.wait()
+if menu.stdout.read().strip() == "1":
+    power_off()
 EOF
 }
 
@@ -979,13 +1083,14 @@ EOF
 wifi.powersave = 2
 EOF
 
-  # 電源キーですぐに切れないようにする (代わりに kiosk-power が確認する)。本体の電源ボタンは、5 秒の長押しで切れる
+  # 電源キーですぐに切れないようにする (代わりに kiosk-power が確認し、1.5 秒の長押しで切る)。
+  # 画面が動いていないときも、本体の電源ボタンは 5 秒の長押しで切れる
   put 644 /etc/systemd/logind.conf.d/50-kiosk.conf <<'EOF'
 [Login]
 HandlePowerKey=ignore
 HandlePowerKeyLongPress=poweroff
 EOF
-  # 誤って押しやすい無線リモコン。長押しでも切れないようにする
+  # 誤って押しやすい無線リモコン。OS の電源ボタンとしては扱わない
   put 644 /etc/udev/rules.d/99-disable-remote-power.rules <<'EOF'
 ACTION=="add", SUBSYSTEM=="input", ATTRS{idVendor}=="1915", ATTRS{idProduct}=="1025", TAG-="power-switch"
 EOF
