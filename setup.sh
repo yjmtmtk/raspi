@@ -1180,20 +1180,24 @@ write_url() {
 # kiosk url              今の URL を見て、新しい URL を入れる
 # kiosk url "https://…"  すぐに変える
 # kiosk url -            空にして、microSD の public_html の中のページを開く
+# kiosk url back         1 つ前の URL に戻す。kiosk url back 2 なら 2 つ前
 
 FILE=/boot/firmware/kiosk_url.txt
+HISTORY=/var/lib/kiosk/urls # 前に開いていた URL。新しい順に 5 件
 BROWSER='^/usr/lib/chromium/chromium .*--user-data-dir=[^ ]*/kiosk-chromium ' # 設定ページのものは閉じない
 
 die() { echo "変えませんでした: $*" >&2; exit 1; }
 
-if [ $# -gt 1 ]; then
+now=$(head -n 1 "$FILE" 2>/dev/null)
+if [[ $* =~ ^back( [1-5])?$ ]]; then
+  url=$*
+elif [ $# -gt 1 ]; then
   die "URL に空白が入っています。kiosk url だけを実行して、後から貼り付けてください"
 elif [ $# -eq 1 ]; then
   url=$1
 else
-  now=$(cat "$FILE" 2>/dev/null)
   echo "今の URL: ${now:-なし (microSD の public_html の中のページを開いています)}"
-  read -r -p "新しい URL (変えないなら Enter だけ、public_html を開くなら -): " url
+  read -r -p "新しい URL (変えないなら Enter だけ、public_html を開くなら -、前の URL に戻すなら back): " url
 fi
 [ $# -eq 0 ] || [ -n "$url" ] || url=-
 
@@ -1205,6 +1209,9 @@ if [ -z "$url" ]; then
 fi
 if [ "$url" = - ]; then
   url=""
+elif [[ $url =~ ^back( ([1-5]))?$ ]]; then
+  url=$(sudo sed -n "${BASH_REMATCH[2]:-1}p" "$HISTORY" 2>/dev/null)
+  [ -n "$url" ] || die "前の URL を覚えていません"
 else
   [[ $url != *[[:space:]]* ]] || die "URL に空白が入っています"
   if [[ $url =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(:[0-9]+)?([/?#].*)?$ ]]; then
@@ -1213,6 +1220,11 @@ else
   [[ $url =~ ^(https?://[^/?#]+|file:///.) ]] || die "https:// か http:// で始まる URL を入れてください"
 fi
 
+if [ -n "$now" ] && [ "$now" != "$url" ]; then
+  sudo mkdir -p -m 700 "${HISTORY%/*}"
+  { echo "$now"; sudo cat "$HISTORY" 2>/dev/null; } | awk -v url="$url" 'BEGIN { seen[url] = 1 } !seen[$0]++ && n++ < 5' |
+    sudo install -m 600 /dev/stdin "$HISTORY.new" && sudo mv "$HISTORY.new" "$HISTORY" || die "前の URL を覚えられませんでした"
+fi
 # 途中で電源が切れても空にならないよう、書き終えてから入れ替える
 echo "$url" | sudo tee "$FILE.new" >/dev/null || die "保存できませんでした"
 sudo mv "$FILE.new" "$FILE" || die "保存できませんでした"
@@ -1985,6 +1997,7 @@ def status():
     return {
         # 招待リンクのような秘密を含むことがあるので、サイトの名前だけを出す
         "site": "microSD の中のページ" if url == browser.LOCAL else urlsplit(url).hostname or "file",
+        "urls": run("sudo", "-n", f"{LIB}/system", "urls").stdout.splitlines(),
         "volume": volume(),
         "rotate": rotation(),
         "size": screen_choice()[0],
@@ -2088,7 +2101,7 @@ def update_step():
 
 def reset():
     """受け取った人が最初から使えるように、入れたものを消す。名前、向き、public_html の中身、SSH は変えない"""
-    for step in (lambda: set_url("-"), lambda: wifi("forget")):
+    for step in (lambda: set_url("-"), lambda: system("urls", "forget"), lambda: wifi("forget")):
         if "error" in (result := step()):
             return result
     RESET.touch()
@@ -2111,6 +2124,7 @@ ACTIONS = {
     "networks": lambda: wifi("list"),
     "join": lambda want: wifi("join", want, 400),
     "url": set_url,
+    "forget": lambda number: system("urls", "forget", str(number)),
     "try": try_screen,
     "keep": keep_screen,
     "back": undo_screen,
@@ -2356,7 +2370,7 @@ async function home(message = "", bad, focus = 1) {
   const menu = list([
     ["← 閉じて元の画面に戻る", "", close],
     ["Wi-Fi", "選ぶ", networks],
-    ["開くページ", s.site, site],
+    ["開くページ", s.site, () => site(s)],
     ["音量", s.volume ? level(s.volume) : "", null, change],
     ["画面", `${TURNS[s.rotate]}・${SIZES[s.size]}・文字 ${s.zoom}%`, () => display(s)],
     ["本体", "更新・再起動・電源・SSH", () => machine(s)],
@@ -2469,7 +2483,7 @@ function sure(title, yes, text, no, act) {
   menu.firstChild.focus();
 }
 
-function site() {
+function site(s) {
   const up = () => home("", false, 2);
   const save = async url => {
     note("変えています…");
@@ -2478,12 +2492,23 @@ function site() {
   };
   const menu = list([
     ["← 戻る", "", up],
-    ["URL を入れる", "", () => keyboard("開くページの URL", "https://", site, save, ["www.", ".com", ".jp", "https://"])],
+    ["URL を入れる", "", () => keyboard("開くページの URL", "https://", () => site(s), save, ["www.", ".com", ".jp", "https://"])],
     ["microSD の中のページを開く", "", () => save("-")],
+    ...s.urls.map((url, i) => [url, "", () => old(url, i + 1)]),
   ]);
   screen("開くページ", up, menu);
-  note("microSD の中のページは、public_html に置いたものです。");
+  note(s.urls.length ? "前に開いていたページも選べます。" : "microSD の中のページは、public_html に置いたものです。");
   menu.children[1].focus();
+
+  function old(url, number) {
+    const choices = list([
+      ["← 戻る", "", () => site(s)],
+      ["このページを開く", "", () => save(`back ${number}`)],
+      ["一覧から消す", "", async () => { await ask("forget", number); site(await ask("status")); }],
+    ]);
+    screen(url, () => site(s), choices);
+    choices.children[1].focus();
+  }
 }
 
 const strength = n => n >= 70 ? "強" : n >= 40 ? "中" : "弱";
@@ -2639,11 +2664,17 @@ EOF
 #!/bin/bash
 # system ssh on / off    SSH を使えるようにする、止める
 # system rotate 90       起動中の文字の画面の向きを変える
+# system urls            前に開いていた URL を出す
+# system urls forget 2   2 番目の URL を忘れる。番号がなければ全部
 set -e
 
 case "$1 $2" in
   "ssh on") raspi-config nonint do_ssh 0 ;;
   "ssh off") raspi-config nonint do_ssh 1 ;;
+  "urls ") cat /var/lib/kiosk/urls 2>/dev/null || true ;;
+  "urls forget")
+    if [[ ${3:-} =~ ^[1-5]$ ]]; then sed -i "$3d" /var/lib/kiosk/urls; else rm -f /var/lib/kiosk/urls; fi
+    ;;
   "rotate 0" | "rotate 90" | "rotate 180" | "rotate 270")
     turn=$(((360 - $2) % 360)) # カーネルは Sway と回る向きが逆
     [ "$turn" = 0 ] && turn="" || turn=",rotate=$turn"
