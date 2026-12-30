@@ -17,7 +17,7 @@ curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi/main/make-sd.sh | bas
 > [!NOTE]
 > **確かめた範囲**: Raspberry Pi 5 の実機で、Mac での microSD の準備、導入、Wi-Fi、USB カメラ、電源ボタン、横画面の表示を確かめました。テレビのリモコン (HDMI CEC)、HDMI の音、縦画面、Pi 4 は、実機ではまだ確かめていません。自動復旧は仮想の環境で確かめました。
 
-**目次**: [導入する](#導入する)｜[Wi-Fi につなぐ](#wi-fi-につなぐ)｜[URL を変える](#url-を変える)｜[向きを変える](#向きを変える)｜[更新する](#更新する)｜[複製して台数を増やす](#複製して台数を増やす)｜[元に戻す](#元に戻す)｜[困ったとき](#困ったとき)｜[しくみ](#しくみ)
+**目次**: [導入する](#導入する)｜[Wi-Fi につなぐ](#wi-fi-につなぐ)｜[URL を変える](#url-を変える)｜[自分のページを microSD に置く](#自分のページを-microsd-に置く)｜[向きを変える](#向きを変える)｜[更新する](#更新する)｜[複製して台数を増やす](#複製して台数を増やす)｜[元に戻す](#元に戻す)｜[困ったとき](#困ったとき)｜[しくみ](#しくみ)
 
 ## 導入する
 
@@ -139,6 +139,26 @@ kiosk url
 kiosk url "https://example.com/signage"
 ```
 
+## 自分のページを microSD に置く
+
+URL を空にすると、microSD の `public_html` フォルダーに置いたページを開きます。ネットワークがなくても表示できます。
+
+1. ラズパイの電源を切り、microSD をパソコンに挿します。`bootfs` という名前で見えます
+2. その中の `public_html` に、`index.html` と、使う画像や動画を置きます
+3. microSD をラズパイに戻して、電源を入れます
+
+ほかの URL を開いている端末を切り替えるときは、次を実行します。
+
+```bash
+kiosk url -
+```
+
+- ページは `http://localhost:8080/` で開きます。ラズパイの中だけで使うもので、ほかの機器からは見えません
+- 最初の導入から使うときは、`make-sd.sh` の URL の質問に `-` と答えます
+- 置ける大きさは、`bootfs` の空きまでです。`df -h /boot/firmware` で見られます
+- SSH で差し替えるときは、`sudo` を付けて `/boot/firmware/public_html` に写し、`kiosk url -` で開き直します
+- 複製した microSD には、ページも入ります
+
 ## 向きを変える
 
 ```bash
@@ -163,7 +183,7 @@ kiosk update
 - 挿し替えるたびに鍵が新しくなります。前につないだことのある名前で、SSH が「REMOTE HOST IDENTIFICATION HAS CHANGED」と出して止まったら、Mac で `ssh-keygen -R 名前.local` を実行します
 
 > [!IMPORTANT]
-> Wi-Fi のパスワード、URL、ページのログイン状態は、複製したすべてに入ります。端末ごとに URL を分けるときは、起動した後に 1 台ずつ `kiosk url` で変えます。
+> Wi-Fi のパスワード、URL、`public_html`、ページのログイン状態は、複製したすべてに入ります。端末ごとに URL を分けるときは、起動した後に 1 台ずつ `kiosk url` で変えます。
 
 ## 元に戻す
 
@@ -171,7 +191,7 @@ kiosk update
 kiosk undo
 ```
 
-何度更新していても、最初に導入する前の状態に戻ります。入れたパッケージ、後から変えた URL、キオスクで使っていたログイン情報（`~/.config/kiosk-chromium`）は残ります。
+何度更新していても、最初に導入する前の状態に戻ります。入れたパッケージ、`public_html` に置いたページ、キオスクで使っていたログイン情報（`~/.config/kiosk-chromium`）は残ります。
 
 ## 困ったとき
 

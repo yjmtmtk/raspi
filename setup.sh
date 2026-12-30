@@ -16,7 +16,8 @@
 
 set -Eeuo pipefail
 
-URL_FILE=/boot/firmware/kiosk_url.txt
+URL_FILE=/boot/firmware/kiosk_url.txt # 空なら、PUBLIC の中のページを開く
+PUBLIC=/boot/firmware/public_html # microSD をパソコンに挿しても見える場所
 CMDLINE=/boot/firmware/cmdline.txt
 AUTOLOGIN=/etc/systemd/system/getty@tty1.service.d/autologin.conf
 LIB=/usr/local/lib/kiosk
@@ -138,9 +139,8 @@ setup() {
   [ -x /usr/bin/chromium ] || [ "$free" -ge 1500 ] ||
     die "SD カードの空きが足りません (残り ${free}MB)。1500MB 以上あけてください"
 
-  if [ -z "$url" ] && [ ! -s "$URL_FILE" ]; then
-    read -r -p "表示するURLを入力してください: " url </dev/tty || true
-    url=${url:-https://example.com}
+  if [ -z "$url" ] && [ ! -e "$URL_FILE" ] && [ -z "${KIOSK_FIRSTBOOT:-}" ]; then
+    read -r -p "表示する URL (空なら、microSD の public_html の中のページ): " url </dev/tty || true
   fi
 
   step "必要なパッケージ (数分かかります)" "Installing packages (takes several minutes)"
@@ -163,7 +163,7 @@ setup() {
   echo "$STATE に保存しました"
 
   step "起動スクリプト" "Installing the kiosk"
-  if [ -n "$url" ]; then
+  if [ -n "$url" ] || [ ! -e "$URL_FILE" ]; then
     echo "$url" | sudo tee "$URL_FILE" >/dev/null
   fi
   write_command
@@ -192,6 +192,7 @@ setup() {
 
   step "片付け" "Cleaning up"
   commit
+  sudo mkdir -p "$PUBLIC"
   # 中身は $SETUP に入ったので、ダウンロードしたものは消す。git で管理しているものは残す
   if [[ $self != "$SETUP" && ${self##*/} == setup*.sh ]] && ! in_git "${self%/*}"; then
     rm -f -- "$self" && echo "$self を消しました (次からは kiosk コマンドを使います)"
@@ -217,6 +218,7 @@ undo() {
   step "片付け"
   commit
   sudo rm -rf "$STATE"
+  [ ! -d "$PUBLIC" ] || sudo rmdir --ignore-fail-on-non-empty "$PUBLIC"
 
   echo
   echo "入れたパッケージは、ほかで使っているかもしれないので残しています。"
@@ -404,6 +406,8 @@ write_browser() {
 """指定 URL を Chromium の全画面で開き、落ちたり固まったりしたら開き直す (Sway の中で動く)"""
 
 import fcntl
+import http.server
+import io
 import json
 import os
 import re
@@ -420,6 +424,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 URL_FILE = Path(os.environ.get("KIOSK_URL_FILE", "/boot/firmware/kiosk_url.txt"))
+# URL が空のときは、ここに置いたページを自分で配って開く。ほかの機器からは見えない
+PUBLIC = Path(os.environ.get("KIOSK_PUBLIC", "/boot/firmware/public_html"))
+PORT = 8080
+LOCAL = f"http://localhost:{PORT}/"
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 # 見張りに使う DevTools は、既定のプロファイルでは使えない
 PROFILE = CONFIG / "kiosk-chromium"
@@ -515,7 +523,8 @@ def read_url():
         url = "".join(URL_FILE.read_text(errors="replace").split())
     except OSError:
         url = ""
-    url = url or "https://example.com"
+    if not url:
+        return LOCAL
     return url if re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", url) and not re.match(r"[^/]+:\d", url) else "https://" + url
 
 
@@ -534,7 +543,7 @@ def wait_for_site():
     reason = ""
     while time.monotonic() < deadline:
         url = read_url()  # 待っている間に kiosk url で変わることがある
-        if not url.startswith(("http://", "https://")):
+        if url == LOCAL or not url.startswith(("http://", "https://")):
             return
         try:
             parts = urlsplit(url)
@@ -547,6 +556,108 @@ def wait_for_site():
             reason = e
         time.sleep(0.2)
     log(f"サイトにつながらないまま開きます: {reason}")
+
+
+GUIDE = """<!doctype html>
+<html lang="ja"><meta charset="utf-8"><title>public_html</title>
+<style>
+  body { margin: 0; height: 100vh; display: grid; place-content: center; background: #111; color: #eee; font: 40px/1.8 sans-serif }
+  h1 { font-size: 56px } code { color: #ffd479 }
+</style>
+<div>
+  <h1>ここに、あなたのページが出ます</h1>
+  <ol>
+    <li>電源を切って、microSD をパソコンに挿す
+    <li><code>public_html</code> フォルダーに <code>index.html</code> を置く
+    <li>microSD を戻して、電源を入れる
+  </ol>
+</div>
+""".encode()
+
+
+class Pages(http.server.SimpleHTTPRequestHandler):
+    """PUBLIC の中身を返す。標準のものに、動画の頭出しに要る「途中から」(Range) を足している"""
+
+    protocol_version = "HTTP/1.1"
+    left = None  # 途中から送るときの、残りの大きさ
+
+    def __init__(self, *args):
+        super().__init__(*args, directory=str(PUBLIC))
+
+    def end_headers(self):
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "no-store")  # 差し替えたファイルが、必ず次から出るように
+        super().end_headers()
+
+    def send_head(self):
+        self.left = None
+        path = self.translate_path(self.path)
+        if self.path.partition("?")[0] == "/" and not any(Path(path, name).is_file() for name in self.index_pages):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(GUIDE)))
+            self.end_headers()
+            return io.BytesIO(GUIDE)
+        wanted = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+        if not wanted or wanted[0] == "bytes=-" or not os.path.isfile(path):
+            return super().send_head()
+        file = open(path, "rb")
+        size = os.fstat(file.fileno()).st_size
+        if wanted[1]:
+            first, last = int(wanted[1]), min(int(wanted[2] or size), size - 1)
+        else:  # 最後の何バイト
+            first, last = max(size - int(wanted[2]), 0), size - 1
+        if first > last:
+            file.close()
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return None
+        file.seek(first)
+        self.left = last - first + 1
+        self.send_response(206)
+        self.send_header("Content-Type", self.guess_type(path))
+        self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+        self.send_header("Content-Length", str(self.left))
+        self.end_headers()
+        return file
+
+    def copyfile(self, source, outputfile):
+        if self.left is None:
+            return super().copyfile(source, outputfile)
+        while self.left > 0 and (data := source.read(min(self.left, 256 * 1024))):
+            outputfile.write(data)
+            self.left -= len(data)
+
+    def guess_type(self, path):
+        kind = super().guess_type(path)
+        return kind + "; charset=utf-8" if kind.startswith("text/") else kind
+
+    def list_directory(self, path):
+        self.send_error(404)
+
+    def log_message(self, *args):
+        pass
+
+
+class PageServer(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        pass  # 動画の途中でブラウザが読むのをやめるのは、ふつうのこと
+
+
+server = None
+
+
+def serve_pages():
+    global server
+    if server is None:
+        try:
+            server = PageServer(("127.0.0.1", PORT), Pages)
+        except OSError as e:
+            log(f"public_html を配れません: {e}")
+            return
+        threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
 def unmute():
@@ -761,6 +872,8 @@ def main():
     while sway_alive():
         started = time.monotonic()
         home = read_url()  # kiosk url で変わっていれば、新しい方を開く
+        if home == LOCAL:
+            serve_pages()
         browser = Browser(with_ip(home))
         try:
             reason = watch(browser, home)
@@ -854,7 +967,11 @@ if command -v vcgencmd >/dev/null; then
   fi
 fi
 # 招待リンクのような秘密を含むことがあるので、サイトの名前だけを出す
-echo "サイト:   $(sed -E 's#^([a-z]+://)([^/?\#]*@)?([^/?\#]+).*#\1\3#' /boot/firmware/kiosk_url.txt 2>/dev/null | head -n1)"
+if grep -q '[^[:space:]]' /boot/firmware/kiosk_url.txt 2>/dev/null; then
+  echo "サイト:   $(sed -E 's#^([a-z]+://)([^/?\#]*@)?([^/?\#]+).*#\1\3#' /boot/firmware/kiosk_url.txt 2>/dev/null | head -n1)"
+else
+  echo "サイト:   microSD の public_html (http://localhost:8080/)"
+fi
 echo "ブラウザ: $(pgrep -f -- '--remote-debugging-pipe' >/dev/null && echo 動いています || echo 動いていません)"
 # 起動してから、読み取りが間に合わずに捨てた UDP の数。通話の後に増えていたら、受け皿が足りていない
 dropped=$(cat /proc/net/snmp /proc/net/snmp6 2>/dev/null | awk '
@@ -1067,6 +1184,7 @@ write_url() {
 #!/bin/bash
 # kiosk url              今の URL を見て、新しい URL を入れる
 # kiosk url "https://…"  すぐに変える
+# kiosk url -            空にして、microSD の public_html の中のページを開く
 
 FILE=/boot/firmware/kiosk_url.txt
 BROWSER='^/usr/lib/chromium/chromium .*--remote-debugging-pipe'
@@ -1078,9 +1196,11 @@ if [ $# -gt 1 ]; then
 elif [ $# -eq 1 ]; then
   url=$1
 else
-  echo "今の URL: $(cat "$FILE" 2>/dev/null)"
-  read -r -p "新しい URL (変えないなら Enter だけ): " url
+  now=$(cat "$FILE" 2>/dev/null)
+  echo "今の URL: ${now:-なし (microSD の public_html の中のページを開いています)}"
+  read -r -p "新しい URL (変えないなら Enter だけ、public_html を開くなら -): " url
 fi
+[ $# -eq 0 ] || [ -n "$url" ] || url=-
 
 # 前後の空白と、一緒に貼り付けた引用符を取る
 url=$(printf '%s' "$url" | sed -E "s/^[[:space:]\"']+//; s/[[:space:]\"']+\$//")
@@ -1088,17 +1208,21 @@ if [ -z "$url" ]; then
   echo "変えていません。"
   exit 0
 fi
-[[ $url != *[[:space:]]* ]] || die "URL に空白が入っています"
-if [[ $url =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(:[0-9]+)?([/?#].*)?$ ]]; then
-  url="https://$url"
+if [ "$url" = - ]; then
+  url=""
+else
+  [[ $url != *[[:space:]]* ]] || die "URL に空白が入っています"
+  if [[ $url =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(:[0-9]+)?([/?#].*)?$ ]]; then
+    url="https://$url"
+  fi
+  [[ $url =~ ^(https?://[^/?#]+|file:///.) ]] || die "https:// か http:// で始まる URL を入れてください"
 fi
-[[ $url =~ ^(https?://[^/?#]+|file:///.) ]] || die "https:// か http:// で始まる URL を入れてください"
 
 # 途中で電源が切れても空にならないよう、書き終えてから入れ替える
 echo "$url" | sudo tee "$FILE.new" >/dev/null || die "保存できませんでした"
 sudo mv "$FILE.new" "$FILE" || die "保存できませんでした"
 sync
-echo "変えました: $url"
+echo "変えました: ${url:-microSD の public_html の中のページ}"
 
 # ブラウザを閉じると、見張りが新しい URL で開き直す
 if sudo pkill -TERM -f -- "$BROWSER"; then
