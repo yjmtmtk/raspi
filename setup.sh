@@ -49,6 +49,7 @@ FILES=(
   /etc/sysctl.d/99-webrtc-tuning.conf
   "${STOPPED[@]}"
   /etc/NetworkManager/conf.d/50-kiosk-wifi.conf
+  /etc/chromium/policies/managed/kiosk.json
   /etc/systemd/logind.conf.d/50-kiosk.conf
   /etc/udev/rules.d/99-disable-remote-power.rules
   /usr/local/bin/kiosk
@@ -382,7 +383,8 @@ MAX_MISSES = 4  # 続けてこの回数返事がなければ、固まったと�
 
 FLAGS = [
     "--ozone-platform=wayland",
-    "--disable-features=Translate",  # 端末の言語と違うページで出る、翻訳の案内を止める
+    # これがないと、カメラを PipeWire 経由で探し、必要な部品 (xdg-desktop-portal) がないので 1 つも見つからない
+    "--disable-features=WebRtcPipeWireCamera",
     "--kiosk",
     "--noerrdialogs",
     "--password-store=basic",
@@ -769,7 +771,7 @@ done
 echo "カメラ:"
 for c in /sys/class/video4linux/video*; do
   [[ $(readlink -f "$c/device" 2>/dev/null) == */usb* ]] && cat "$c/name"
-done | sort -u | sed 's/^/  /'
+done | sort -u | sed 's/^/  /' | grep . || echo "  USB カメラが見つかりません。ケーブルと差し込み口を確かめてください"
 echo "最近の記録:"
 journalctl -b -t kiosk -t kiosk-tv -n 15 --no-pager -o short 2>/dev/null | sed 's/^/  /'
 EOF
@@ -964,6 +966,11 @@ write_system_files() {
     # 中身があれば、この設定が置いたものではない
     exists "$BEFORE/files$file" || sudo test -s "$file" || sudo rm -f "$file"
   done
+
+  # 端末の言語と違うページで出る、翻訳の案内を止める (起動時の --disable-features=Translate では出てしまう)
+  put 644 /etc/chromium/policies/managed/kiosk.json <<'EOF'
+{ "TranslateEnabled": false }
+EOF
 
   # Wi-Fi の省電力は、通信の遅れと途切れのもとになる
   put 644 /etc/NetworkManager/conf.d/50-kiosk-wifi.conf <<'EOF'
