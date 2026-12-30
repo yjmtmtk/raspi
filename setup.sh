@@ -31,7 +31,6 @@ RUN=$STATE/run       # 今回の実行の前の控え。成功したら消す。
 
 # 以前の版が、起動を早くするために止めていたもの。残っていれば、OS の標準の状態に戻す
 STOPPED=(
-  /etc/cloud/cloud-init.disabled
   /etc/systemd/system/{systemd-networkd.service,systemd-networkd.socket,systemd-networkd-wait-online.service}
   /etc/systemd/system/{NetworkManager-wait-online.service,rpi-usb-gadget-ics.service,udisks2.service}
   /etc/systemd/system/{e2scrub_all.timer,e2scrub_reap.service,man-db.timer,apt-listchanges.timer}
@@ -43,10 +42,14 @@ FILES=(
   "$URL_FILE"
   "$CMDLINE"
   "$AUTOLOGIN"
+  /etc/systemd/system/getty@tty1.service.d/kiosk.conf
   /etc/systemd/system/default.target
+  /etc/systemd/system/kiosk-warm.service
+  /etc/systemd/system/sysinit.target.wants/kiosk-warm.service
   /etc/systemd/system/kiosk-tv.service
   /etc/systemd/system/multi-user.target.wants/kiosk-tv.service
   /etc/sysctl.d/99-webrtc-tuning.conf
+  /etc/cloud/cloud-init.disabled
   "${STOPPED[@]}"
   /etc/NetworkManager/conf.d/50-kiosk-wifi.conf
   /etc/chromium/policies/managed/kiosk.json
@@ -185,7 +188,7 @@ setup() {
   [ -f "$AUTOLOGIN" ] || die "自動ログインを設定できませんでした"
   write_system_files
   sudo systemctl daemon-reload
-  sudo systemctl enable kiosk-tv.service
+  sudo systemctl enable kiosk-tv.service kiosk-warm.service
   # Pi 4 と Pi 5 は HDMI の口が 2 つある。どちらに挿しても同じにする
   set_cmdline quiet loglevel=0 \
     "video=HDMI-A-1:1920x1080@60$kernel_rotate" "video=HDMI-A-2:1920x1080@60$kernel_rotate"
@@ -451,7 +454,7 @@ def wait_for_site():
             return  # エラーの返事でも、つながってはいる
         except (OSError, ssl.SSLError, ValueError) as e:
             reason = e
-        time.sleep(1)
+        time.sleep(0.2)
     log(f"サイトにつながらないまま開きます: {reason}")
 
 
@@ -1071,6 +1074,32 @@ write_system_files() {
     # 中身があれば、この設定が置いたものではない
     exists "$BEFORE/files$file" || sudo test -s "$file" || sudo rm -f "$file"
   done
+
+  # 起動を早くする 3 つ。Pi 5 の実機で測り、効いたものだけを入れている (再起動からページが出るまで 28 秒が 21 秒)
+  # 自動ログインは標準だと、ほかのサービスの起動が終わるのを最大 5 秒待つ (Type=idle)
+  put 644 /etc/systemd/system/getty@tty1.service.d/kiosk.conf <<'EOF'
+[Service]
+Type=simple
+EOF
+  # 最初の設定を済ませるためのもので、2 回目からの起動では要らない
+  [ ! -d /etc/cloud ] || put 644 /etc/cloud/cloud-init.disabled </dev/null
+  # 大きい Chromium 本体を、ほかの読み込みのじゃまをしない優先度で、先に読んでおく
+  put 644 /etc/systemd/system/kiosk-warm.service <<'EOF'
+[Unit]
+Description=Read the browser into memory early
+DefaultDependencies=no
+After=local-fs.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+ExecStart=-/usr/bin/cat /usr/lib/chromium/chromium
+StandardOutput=null
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=sysinit.target
+EOF
 
   # 端末の言語と違うページで出る、翻訳の案内を止める (起動時の --disable-features=Translate では出てしまう)
   put 644 /etc/chromium/policies/managed/kiosk.json <<'EOF'
