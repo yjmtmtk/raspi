@@ -2,18 +2,14 @@
 #
 # Raspberry Pi を、起動すると指定 URL を全画面で開く端末にする (Pi 4 / Pi 5)
 #
-#   curl -L https://pi.yjm.app | bash          横画面
-#   curl -L https://pi.yjm.app | bash -s 90    縦画面 (180 / 270 も可)
+# Mac で microSD を準備するときは make-sd.sh を使う。最初の起動で、このファイルが自動で動く。
+# 動いているラズパイに入れるときは、ダウンロードして実行する。
 #
-# このファイルを直接実行してもよい。URL も一緒に指定できる。
+#   bash setup.sh                             横画面。導入済みなら、いまの向きのまま
+#   bash setup.sh 90                          縦画面 (180 / 270 も可)
+#   bash setup.sh 90 https://example.com/     URL も一緒に指定する
 #
-#   bash setup.sh 90 https://example.com/
-#
-# 入れた後は、同じことを kiosk-setup でできる。
-#
-#   kiosk-url             表示する URL を変える
-#   kiosk-setup 90        向きを変える
-#   kiosk-setup undo      キオスクにする前の状態に戻す
+# 入れた後は kiosk だけを打つと、更新や URL の変更など、できることの一覧が出る。
 #
 # 何度実行してもよい。設定済みの端末にも、そのまま上から入れられる。
 # 途中で失敗したら、変えた設定は自動で元に戻る。
@@ -23,7 +19,8 @@ set -Eeuo pipefail
 URL_FILE=/boot/firmware/kiosk_url.txt
 CMDLINE=/boot/firmware/cmdline.txt
 AUTOLOGIN=/etc/systemd/system/getty@tty1.service.d/autologin.conf
-SETUP=/usr/local/bin/kiosk-setup
+LIB=/usr/local/lib/kiosk
+SETUP=$LIB/setup.sh
 
 STATE=/var/lib/kiosk
 BEFORE=$STATE/before # キオスクにする前の控え。最初の 1 回だけ取り、undo で使う
@@ -37,6 +34,9 @@ STOPPED=(
   /etc/systemd/system/{apt-daily.timer,apt-daily-upgrade.timer}
 )
 
+# 以前の版が置いていたコマンド。いまは kiosk 1 つにまとめたので、残っていれば消す
+OLD_COMMANDS=(/usr/local/bin/kiosk-{tv,status,power,maintenance,url,screen,setup})
+
 # この設定が作るか書き換えるファイルの全部。控えを取るのも戻すのも、この一覧で行う
 FILES=(
   "$URL_FILE"
@@ -46,6 +46,8 @@ FILES=(
   /etc/systemd/system/default.target
   /etc/systemd/system/kiosk-warm.service
   /etc/systemd/system/sysinit.target.wants/kiosk-warm.service
+  /etc/systemd/system/kiosk-identity.service
+  /etc/systemd/system/multi-user.target.wants/kiosk-identity.service
   /etc/systemd/system/kiosk-tv.service
   /etc/systemd/system/multi-user.target.wants/kiosk-tv.service
   /etc/sysctl.d/99-webrtc-tuning.conf
@@ -56,13 +58,9 @@ FILES=(
   /etc/systemd/logind.conf.d/50-kiosk.conf
   /etc/udev/rules.d/99-disable-remote-power.rules
   /usr/local/bin/kiosk
-  /usr/local/bin/kiosk-tv
-  /usr/local/bin/kiosk-status
-  /usr/local/bin/kiosk-power
-  /usr/local/bin/kiosk-maintenance
-  /usr/local/bin/kiosk-url
-  /usr/local/bin/kiosk-screen
+  "$LIB"/{browser,tv,status,power,maintenance,url,screen,wifi,identity}
   "$SETUP"
+  "${OLD_COMMANDS[@]}"
   "$HOME/.config/sway/config"
   "$HOME/.config/kiosk-screen"
   "$HOME/.config/wireplumber/wireplumber.conf.d/50-kiosk.conf"
@@ -97,7 +95,7 @@ main() {
   [ "$(id -u)" -ne 0 ] || die "sudo を付けずに、ふだんのユーザーで実行してください"
   [ -f "$CMDLINE" ] || die "$CMDLINE がありません。Raspberry Pi OS (Trixie) で実行してください"
   exec 8<"${CMDLINE%/*}"
-  flock -n 8 || die "別の kiosk-setup が動いています。終わるのを待ってから実行してください"
+  flock -n 8 || die "別の導入か更新が動いています。終わるのを待ってから実行してください"
   sudo true || die "sudo を使えるユーザーで実行してください"
   # 時間がかかっても、途中でパスワードを聞き直されないようにする
   while sleep 60 && kill -0 $$; do sudo -n true; done >/dev/null 2>&1 8<&- &
@@ -122,8 +120,15 @@ main() {
   fi
 }
 
+# いまの向き。まだ導入していなければ 0
+current_rotate() {
+  local now
+  now=$(sed -nE 's/^output .* transform (90|180|270)$/\1/p' ~/.config/sway/config 2>/dev/null || true)
+  echo "${now:-0}"
+}
+
 setup() {
-  local rotate=${1:-0} url=${2:-} kernel_rotate model self free
+  local rotate=${1:-$(current_rotate)} url=${2:-} kernel_rotate model self free
 
   STEPS=6
   step "確認" "Checking"
@@ -176,35 +181,39 @@ setup() {
   if [ -n "$url" ]; then
     echo "$url" | sudo tee "$URL_FILE" >/dev/null
   fi
-  write_kiosk
+  write_command
+  write_browser
   write_tv
   write_status
   write_power
   write_maintenance
   write_url
   write_screen
+  write_wifi
+  write_identity
   write_user_files "$rotate"
   [ "$self" = "$SETUP" ] || put 755 "$SETUP" <"$self"
+  sudo rm -f "${OLD_COMMANDS[@]}"
 
   step "システム設定" "Changing system settings"
   sudo raspi-config nonint do_boot_behaviour B2 || die "自動ログインを設定できませんでした"
   [ -f "$AUTOLOGIN" ] || die "自動ログインを設定できませんでした"
   write_system_files
   sudo systemctl daemon-reload
-  sudo systemctl enable kiosk-tv.service kiosk-warm.service
+  sudo systemctl enable kiosk-tv.service kiosk-warm.service kiosk-identity.service
   # Pi 4 と Pi 5 は HDMI の口が 2 つある。どちらに挿しても同じにする
   set_cmdline quiet loglevel=0 \
     "video=HDMI-A-1:1920x1080@60$kernel_rotate" "video=HDMI-A-2:1920x1080@60$kernel_rotate"
 
   step "片付け" "Cleaning up"
   commit
-  # 中身は kiosk-setup に入ったので、ダウンロードしたものは消す。git で管理しているものは残す
+  # 中身は $SETUP に入ったので、ダウンロードしたものは消す。git で管理しているものは残す
   if [[ $self != "$SETUP" && ${self##*/} == setup*.sh ]] && ! in_git "${self%/*}"; then
-    rm -f -- "$self" && echo "$self を消しました (次からは kiosk-setup で実行できます)"
+    rm -f -- "$self" && echo "$self を消しました (次からは kiosk コマンドを使います)"
   fi
 
   echo
-  echo "できました。URL を変えるときは kiosk-url、向きを変えるときは kiosk-setup 90、元に戻すときは kiosk-setup undo です。"
+  echo "できました。後から変えるときは、kiosk と打つと、できることの一覧が出ます。"
   restart
 }
 
@@ -353,9 +362,61 @@ restore() {
   sync
 }
 
-# ブラウザの起動と見張り
-write_kiosk() {
+# 人が使うのは、この kiosk だけ
+write_command() {
   put 755 /usr/local/bin/kiosk <<'EOF'
+#!/bin/bash
+LIB=/usr/local/lib/kiosk
+LATEST=https://raw.githubusercontent.com/yjmtmtk/raspi/main/setup.sh
+
+usage() {
+  cat <<'USAGE'
+kiosk status      いまの状態を見る
+kiosk url         表示する URL を変える
+kiosk wifi        Wi-Fi につなぐ
+kiosk rotate 90   画面の向きを変える (0 = 横 / 90 = 縦 / 180 と 270 は上下が逆)
+kiosk screen      画面の細かさを見る、変える (kiosk screen 4k / fhd)
+kiosk update      最新版に更新する。URL や向きはそのまま
+kiosk clone       microSD を複製する前の準備をして、電源を切る
+kiosk undo        キオスクにする前の状態に戻す
+USAGE
+}
+
+update() {
+  tmp=$(mktemp -d) || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  # 途中で切れたものを実行しないよう、最後の行まで届いたかを見る
+  if ! curl -fsSL --retry 2 -o "$tmp/latest.sh" "$LATEST" || [ "$(tail -n 1 "$tmp/latest.sh")" != 'main "$@"' ]; then
+    echo "最新版を取得できませんでした。ネットワークを確かめてください。何も変えていません。" >&2
+    exit 1
+  fi
+  if cmp -s "$tmp/latest.sh" "$LIB/setup.sh"; then
+    echo "すでに最新です。"
+    exit 0
+  fi
+  bash "$tmp/latest.sh"
+}
+
+command=${1:-}
+[ $# -eq 0 ] || shift
+case "$command" in
+  status | url | wifi | screen) exec "$LIB/$command" "$@" ;;
+  rotate)
+    [ $# -eq 1 ] || { echo "向きを付けてください。例: kiosk rotate 90 (0 = 横 / 90 = 縦 / 180 と 270 は上下が逆)" >&2; exit 1; }
+    exec bash "$LIB/setup.sh" "$1"
+    ;;
+  update) update ;;
+  clone) exec "$LIB/identity" clone ;;
+  undo) exec bash "$LIB/setup.sh" undo ;;
+  "" | help | -h | --help) usage ;;
+  *) echo "「$command」という使い方はありません。" >&2; usage >&2; exit 1 ;;
+esac
+EOF
+}
+
+# ブラウザの起動と見張り
+write_browser() {
+  put 755 "$LIB/browser" <<'EOF'
 #!/usr/bin/python3 -I
 """指定 URL を Chromium の全画面で開き、落ちたり固まったりしたら開き直す (Sway の中で動く)"""
 
@@ -491,7 +552,7 @@ def wait_for_site():
     deadline = time.monotonic() + NETWORK_WAIT
     reason = ""
     while time.monotonic() < deadline:
-        url = read_url()  # 待っている間に kiosk-url で変わることがある
+        url = read_url()  # 待っている間に kiosk url で変わることがある
         if not url.startswith(("http://", "https://")):
             return
         try:
@@ -731,7 +792,7 @@ def main():
     pause = 1
     while sway_alive():
         started = time.monotonic()
-        home = read_url()  # kiosk-url で変わっていれば、新しい方を開く
+        home = read_url()  # kiosk url で変わっていれば、新しい方を開く
         browser = Browser(with_ip(home))
         try:
             reason = watch(browser, home)
@@ -757,7 +818,7 @@ EOF
 
 # テレビ (HDMI CEC): 電源を入れて入力を切り替え、テレビのリモコンを使えるようにする
 write_tv() {
-  put 755 /usr/local/bin/kiosk-tv <<'EOF'
+  put 755 "$LIB/tv" <<'EOF'
 #!/bin/bash
 # CEC に対応していないテレビでは何も起きない。失敗しても起動は止めない
 
@@ -795,7 +856,8 @@ Description=Turn on the TV and accept its remote control (HDMI CEC)
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/kiosk-tv
+ExecStart=/usr/local/lib/kiosk/tv
+SyslogIdentifier=kiosk-tv
 TimeoutStartSec=150
 
 [Install]
@@ -805,7 +867,7 @@ EOF
 
 # 困ったときに状態を見るコマンド
 write_status() {
-  put 755 /usr/local/bin/kiosk-status <<'EOF'
+  put 755 "$LIB/status" <<'EOF'
 #!/bin/bash
 echo "名前:     $(hostname).local"
 echo "機種:     $(tr -d '\0' 2>/dev/null </proc/device-tree/model)"
@@ -837,7 +899,7 @@ echo "映像出力:"
 for c in /sys/class/drm/card*-HDMI-A-*; do
   [ -e "$c/status" ] && echo "  ${c##*card?-}: $(cat "$c/status")"
 done
-kiosk-screen | sed 's/^/  いまの表示 /'
+/usr/local/lib/kiosk/screen | sed 's/^/  いまの表示 /'
 echo "カメラ:"
 for c in /sys/class/video4linux/video*; do
   [[ $(readlink -f "$c/device" 2>/dev/null) == */usb* ]] && cat "$c/name"
@@ -849,7 +911,7 @@ EOF
 
 # 電源ボタンを押したときの動き。ページが固まっていても使えるよう、確認はブラウザとは別に出す
 write_power() {
-  put 755 /usr/local/bin/kiosk-power <<'EOF'
+  put 755 "$LIB/power" <<'EOF'
 #!/usr/bin/python3 -I
 """電源ボタンを押したときの動き。本体のボタンもリモコンも同じ
 
@@ -982,7 +1044,7 @@ EOF
 
 # 起動中の Esc の長押しで、キオスクをやめて文字の画面にする
 write_maintenance() {
-  put 755 /usr/local/bin/kiosk-maintenance <<'EOF'
+  put 755 "$LIB/maintenance" <<'EOF'
 #!/usr/bin/python3 -I
 """起動してから 20 秒の間に Esc が 1 秒押され続けたら、Sway を終わらせる"""
 
@@ -1033,10 +1095,10 @@ EOF
 
 # 表示する URL を変えるコマンド
 write_url() {
-  put 755 /usr/local/bin/kiosk-url <<'EOF'
+  put 755 "$LIB/url" <<'EOF'
 #!/bin/bash
-# kiosk-url              今の URL を見て、新しい URL を入れる
-# kiosk-url "https://…"  すぐに変える
+# kiosk url              今の URL を見て、新しい URL を入れる
+# kiosk url "https://…"  すぐに変える
 
 FILE=/boot/firmware/kiosk_url.txt
 BROWSER='^/usr/lib/chromium/chromium .*--remote-debugging-pipe'
@@ -1044,7 +1106,7 @@ BROWSER='^/usr/lib/chromium/chromium .*--remote-debugging-pipe'
 die() { echo "変えませんでした: $*" >&2; exit 1; }
 
 if [ $# -gt 1 ]; then
-  die "URL に空白が入っています。kiosk-url だけを実行して、後から貼り付けてください"
+  die "URL に空白が入っています。kiosk url だけを実行して、後から貼り付けてください"
 elif [ $# -eq 1 ]; then
   url=$1
 else
@@ -1083,13 +1145,13 @@ EOF
 
 # 画面の大きさに合わせて、表示の倍率を決めるコマンド
 write_screen() {
-  put 755 /usr/local/bin/kiosk-screen <<'EOF'
+  put 755 "$LIB/screen" <<'EOF'
 #!/usr/bin/python3 -I
 """画面の大きさに関わらず、ページからはいつも 1920x1080 (縦なら 1080x1920) に見えるようにする
 
-kiosk-screen        いまの画面の大きさと倍率を見る
-kiosk-screen fhd    フル HD で出す (標準)。出せない画面には、その画面の大きさに縮めて出す
-kiosk-screen 4k     4K の画面には 4K の細かさで出す。4K でない画面では fhd と同じ
+kiosk screen        いまの画面の大きさと倍率を見る
+kiosk screen fhd    フル HD で出す (標準)。出せない画面には、その画面の大きさに縮めて出す
+kiosk screen 4k     4K の画面には 4K の細かさで出す。4K でない画面では fhd と同じ
 """
 
 import ctypes
@@ -1238,6 +1300,426 @@ match sys.argv[1:]:
 EOF
 }
 
+# Wi-Fi につなぐ
+write_wifi() {
+  put 755 "$LIB/wifi" <<'EOF'
+#!/usr/bin/python3 -I
+"""Wi-Fi を番号で選んでつなぐ。つながらなければ、元の Wi-Fi に戻す
+
+つなぎ替えると SSH が切れることがあるので、つなぐところは裏で最後まで続ける (wifi apply)
+"""
+
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+RUN = Path("/run/kiosk-wifi")
+REQUEST, RESULT = RUN / "request", RUN / "result"
+SAVED = Path("/etc/NetworkManager/system-connections")
+TRIAL = Path("/run/NetworkManager/system-connections")  # 再起動で消える。つながるまではここに置く
+
+ENGLISH = os.environ.get("TERM") == "linux"  # 本体の文字画面は日本語を出せない
+
+
+def t(ja, en):
+    return en if ENGLISH else ja
+
+
+def nmcli(*args, wait=30):
+    return subprocess.run(["nmcli", "--wait", str(wait), *args], capture_output=True, text=True,
+                          env={"PATH": os.environ["PATH"], "LC_ALL": "C.UTF-8"})
+
+
+def table(*args):
+    """nmcli -t の出力を、: で区切った表として読む"""
+    rows = nmcli("-t", *args).stdout.splitlines()
+    return [[re.sub(r"\\(.)", r"\1", cell) for cell in re.findall(r"((?:\\.|[^:\\])*):", row + ":")]
+            for row in rows]
+
+
+def device():
+    for name, kind in table("-f", "DEVICE,TYPE", "device"):
+        if kind == "wifi":
+            return name
+    sys.exit(t("Wi-Fi の機器が見つかりません", "No Wi-Fi device found"))
+
+
+def scan(dev):
+    """見つかった Wi-Fi {名前: (強さ, 暗号の種類, いまつながっているか)}。強い順"""
+    found = {}
+    for used, ssid, signal, security in table(
+            "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "ifname", dev, "--rescan", "yes"):
+        if ssid:
+            old = found.get(ssid, (0, "", False))
+            found[ssid] = (max(old[0], int(signal or 0)), max(old[1], security), old[2] or used == "*")
+    return dict(sorted(found.items(), key=lambda item: -item[1][0]))
+
+
+def saved():
+    """登録してある Wi-Fi {名前: [設定の番号]}"""
+    found = {}
+    for number, kind in table("-f", "UUID,TYPE", "connection", "show"):
+        if kind == "802-11-wireless":
+            ssid = nmcli("-g", "802-11-wireless.ssid", "--escape", "no", "connection", "show", number).stdout.rstrip("\n")
+            found.setdefault(ssid, []).append(number)
+    return found
+
+
+def cancel():
+    print(t("何も変えていません。", "Nothing was changed."))
+    sys.exit()
+
+
+def ask(question):
+    try:
+        return input(question)
+    except (EOFError, KeyboardInterrupt):
+        print()
+        cancel()
+
+
+def ask_password(known, security):
+    print(t("パスワードは、打ち間違いに気づけるように、そのまま表示します。", "The password is shown as you type."))
+    while True:
+        password = ask(t("パスワード", "Password") + (t(" (前と同じなら Enter だけ)", " (Enter = same as before)") if known else "") + ": ")
+        if not password and known:
+            return None
+        if re.search(r"[^ -~]", password):
+            print(t("全角の文字など、使えない文字が入っています。", "Some characters cannot be used."))
+        elif security != "sae" and not (8 <= len(password) <= 63 or re.fullmatch(r"[0-9A-Fa-f]{64}", password)):
+            print(t(f"長さが合いません ({len(password)} 文字)。8 文字から 63 文字のはずです。",
+                    f"Wrong length ({len(password)}). It must be 8 to 63 characters."))
+        elif password:
+            return password
+
+
+def profile(name, ssid, security, password, hidden):
+    """NetworkManager の設定ファイル。コマンドの引数にするとパスワードがほかから見えるので、ファイルで渡す"""
+    def quote(value):
+        return value.replace("\\", "\\\\").replace(" ", "\\s")
+
+    text = f"""[connection]
+id={quote(ssid)}
+uuid={name}
+type=wifi
+
+[wifi]
+ssid={"".join(f"{byte};" for byte in ssid.encode())}
+hidden={"true" if hidden else "false"}
+"""
+    if security:
+        text += f"\n[wifi-security]\nkey-mgmt={security}\npsk={quote(password)}\n"
+    return text
+
+
+def load(folder, name, text):
+    folder.mkdir(parents=True, exist_ok=True)
+    file = folder / f"{name}.nmconnection"
+    new = folder / f".{name}.new"  # 名前が . で始まるものは NetworkManager が読まない
+    new.touch(mode=0o600)
+    new.write_text(text)
+    with new.open() as opened:
+        os.fsync(opened)
+    new.replace(file)
+    return nmcli("connection", "load", str(file)).returncode == 0
+
+
+def register(name, ssid, text):
+    """次からも自動でつながるように残し、同じ名前の古い設定を消す"""
+    old = [i for i in saved().get(ssid, []) if i != name]
+    if not load(SAVED, name, text):
+        return False
+    (TRIAL / f"{name}.nmconnection").unlink(missing_ok=True)
+    for i in old:
+        nmcli("connection", "delete", "uuid", i)
+    os.sync()
+    return True
+
+
+def apply():
+    """裏で動く。つないでみて、だめなら元に戻す"""
+    want = json.loads(REQUEST.read_text())
+    REQUEST.unlink()
+    dev, name, text = want["device"], want["uuid"], want["profile"]
+    before = nmcli("-g", "GENERAL.CON-UUID", "device", "show", dev).stdout.strip()
+    if text:
+        load(TRIAL, name, text)
+    ok = False
+    for _ in range(2):  # 正しくても、1 回目はつながらないことがある
+        if nmcli("connection", "up", "uuid", name, "ifname", dev, wait=40).returncode == 0:
+            ok = True
+            break
+    if ok and text:
+        ok = register(name, want["ssid"], text)
+    if not ok:
+        if text:
+            nmcli("connection", "delete", "uuid", name)
+        for _ in range(3):
+            if not before or nmcli("connection", "up", "uuid", before, "ifname", dev, wait=40).returncode == 0:
+                break
+            time.sleep(5)
+    new = RESULT.with_suffix(".new")
+    new.write_text(json.dumps({"ok": ok, "ssid": want["ssid"], "back": bool(before)}))
+    new.replace(RESULT)
+
+
+def report():
+    result = json.loads(RESULT.read_text())
+    ssid = result["ssid"]
+    if result["ok"]:
+        print(t(f"「{ssid}」につながりました。次からは自動でつながります。", f"Connected to {ssid}. It will connect automatically from now on."))
+    else:
+        print(t(f"「{ssid}」につながりませんでした。パスワードと電波を確かめてください。", f"Could not connect to {ssid}. Check the password and the signal."))
+        if result["back"]:
+            print(t("元の Wi-Fi に戻しました。", "Went back to the previous Wi-Fi."))
+    sys.stdout.flush()  # SSH が切れていれば、ここで失敗して結果が残り、次に使ったときに出る
+    RESULT.unlink()
+    return result["ok"]
+
+
+def choose(found, known):
+    for number, (ssid, (signal, _, used)) in enumerate(found.items(), 1):
+        level = t("強", "strong") if signal >= 70 else t("中", "medium") if signal >= 40 else t("弱", "weak")
+        note = t("  ← いまここ", "  <- connected") if used else t("  登録済み", "  saved") if ssid in known else ""
+        print(f"{number:3}) {ssid}  {t('電波', 'signal')} {level}{note}")
+    if not found:
+        print(t("Wi-Fi が見つかりません。", "No Wi-Fi networks found."))
+    print(t("  0) ここにない名前を入れる (名前を隠した Wi-Fi、行き先の Wi-Fi など)", "  0) Type another name (hidden, or for another place)"))
+    while True:
+        answer = ask(t("番号 (やめるなら Enter だけ): ", "Number (Enter = cancel): ")).strip()
+        if not answer:
+            cancel()
+        if answer == "0":
+            ssid = ask(t("Wi-Fi の名前: ", "Wi-Fi name: "))
+            if 1 <= len(ssid.encode()) <= 32:
+                return ssid
+            print(t("名前の長さが合いません。", "The name is empty or too long."))
+        elif answer.isdecimal() and int(answer) <= len(found):
+            return list(found)[int(answer) - 1]
+
+
+def main():
+    if subprocess.run(["systemctl", "is-active", "-q", "kiosk-wifi"]).returncode == 0:
+        sys.exit(t("いま、つなぎ替えている途中です。1 分ほど待ってからやり直してください。", "Already connecting. Try again in a minute."))
+    RUN.mkdir(exist_ok=True)
+    if RESULT.exists():  # 前回、途中で SSH が切れて見られなかった結果
+        print(t("前回の結果: ", "Last time: "), end="")
+        report()
+    if subprocess.run(["raspi-config", "nonint", "get_wifi_country"], capture_output=True).returncode != 0:
+        country = ask(t("Wi-Fi を使う国 (日本なら Enter だけ): ", "Country code (Enter = JP): ")).strip().upper() or "JP"
+        subprocess.run(["raspi-config", "nonint", "do_wifi_country", country], capture_output=True)
+    nmcli("radio", "wifi", "on")
+    dev = device()
+    print(t("Wi-Fi を探しています...", "Looking for Wi-Fi..."))
+    found = scan(dev)
+    known = saved()
+    ssid = choose(found, known)
+
+    far = ssid not in found
+    kinds = found.get(ssid, (0, "WPA2", False))[1].split()
+    if "802.1X" in kinds:
+        sys.exit(t("会社や学校向けの Wi-Fi (ユーザー名を入れるもの) には、ここではつなげません。sudo nmtui を使ってください。",
+                   "This Wi-Fi needs a user name. Use sudo nmtui instead."))
+    known = known.get(ssid)
+    if not kinds:
+        security, password = "", ""
+    else:
+        security = "sae" if kinds == ["WPA3"] else "wpa-psk"
+        password = ask_password(known, security)
+    if password is None:
+        name, text = known[0], ""
+    else:
+        name = str(uuid.uuid4())
+        text = profile(name, ssid, security, password, far)
+
+    if far:
+        print(t("この名前の Wi-Fi は、いま見つかりません。", "This Wi-Fi is not visible now."))
+        print(t("  1) 登録だけしておく。電波が届く場所で、自動でつながります", "  1) Save only. It will connect automatically when in range"))
+        print(t("  2) 名前を隠した Wi-Fi として、いまつなぐ", "  2) Connect now, as a hidden Wi-Fi"))
+        while (answer := ask(t("番号: ", "Number: ")).strip()) not in ("1", "2"):
+            pass
+        if answer == "1":
+            if text and not register(name, ssid, text):
+                sys.exit(t("登録できませんでした。", "Could not save it."))
+            print(t(f"「{ssid}」を登録しました。", f"Saved {ssid}."))
+            return
+
+    REQUEST.touch(mode=0o600)
+    REQUEST.write_text(json.dumps({"device": dev, "uuid": name, "ssid": ssid, "profile": text}))
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)  # ここで SSH が切れても、裏の仕事は必ず始める
+    try:
+        print(t(f"「{ssid}」につないでいます (最長で数分)...", f"Connecting to {ssid} (up to a few minutes)..."))
+        if not ENGLISH:
+            print("SSH が切れても、続きは裏で動きます。だめなら元の Wi-Fi に戻します。"
+                  f"1〜2 分待って {socket.gethostname()}.local に入り直してください。")
+        sys.stdout.flush()
+    except OSError:
+        pass
+    subprocess.run(["systemd-run", "--quiet", "--collect", "--unit=kiosk-wifi", os.path.realpath(__file__), "apply"], check=True)
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)
+    while not RESULT.exists():
+        if subprocess.run(["systemctl", "is-active", "-q", "kiosk-wifi"]).returncode != 0 and not RESULT.exists():
+            sys.exit(t("途中で止まりました。もう一度やり直してください。", "It stopped unexpectedly. Please try again."))
+        time.sleep(0.5)
+    if not report():
+        sys.exit(1)
+
+
+if os.geteuid() != 0:
+    os.execvp("sudo", ["sudo", os.path.realpath(__file__), *sys.argv[1:]])
+if sys.argv[1:] == ["apply"]:
+    apply()
+elif sys.argv[1:]:
+    sys.exit("kiosk wifi だけで使います")
+else:
+    main()
+EOF
+}
+
+# microSD を複製しても、端末ごとに違う名前と鍵にする
+write_identity() {
+  put 755 "$LIB/identity" <<'EOF'
+#!/bin/bash
+# 導入済みの microSD を複製したり、別のラズパイに挿し替えたりしても、端末ごとに違う名前と鍵にする
+#
+# identity          起動のたびに動く。前と違うラズパイなら、名前、SSH の鍵、端末の識別番号を替えて再起動する
+# identity clone    複製の元にする前に使う。この端末の鍵を消して、電源を切る
+
+DIR=/var/lib/kiosk/identity
+NOW=$DIR/now             # いまの名前と鍵が、どのラズパイのものか (本体の番号)
+SWITCHING=$DIR/switching # 替えている途中のしるし (替える前の番号)。途中で電源が切れたら、次の起動でやり直す
+KEYS=(/etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub /etc/machine-id /var/lib/NetworkManager/secret_key)
+
+# 自動で付いた名前か。自分で付けた名前は変えない
+is_auto() { [ "$1" = raspberrypi ] || [[ $1 =~ ^kiosk-[0-9a-f]{4}([0-9a-f]{2})?$ && -n $2 && $2 == *"${1#kiosk-}" ]]; }
+
+# いまの名前と鍵を、本体の番号ごとに残す。元のラズパイに戻したら、前と同じものを使う
+keep() {
+  local to=$DIR/$1 file
+  rm -rf "$to" "$to.new"
+  mkdir -p "$to.new"
+  for file in "${KEYS[@]}"; do
+    [ ! -f "$file" ] || cp -a --parents "$file" "$to.new"
+  done
+  cat /etc/hostname >"$to.new/name"
+  sync
+  mv -T "$to.new" "$to"
+}
+
+create() {
+  local to=$DIR/$1
+  rm -rf "$to" "$to.new"
+  mkdir -p "$to.new/etc/ssh"
+  ssh-keygen -q -A -f "$to.new" || return
+  tr -d - </proc/sys/kernel/random/uuid >"$to.new/etc/machine-id"
+  chmod 444 "$to.new/etc/machine-id"
+  echo "kiosk-${1: -6}" >"$to.new/name"
+  sync
+  mv -T "$to.new" "$to"
+}
+
+use() {
+  local from=$DIR/$1 name old=raspberrypi file
+  # 途中からのやり直しでは /etc/hostname がもう変わっているかもしれないので、残した方を見る
+  [ "$2" = clone ] || old=$(cat "$DIR/$2/name")
+  if is_auto "$old" "$2"; then
+    name=$(cat "$from/name")
+    # 残してある名前が自分で付けたものなら、別のラズパイでは使わない
+    is_auto "$name" "$1" && [ "$name" != raspberrypi ] || name=kiosk-${1: -6}
+    echo "$name" >/etc/hostname
+    sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$name/" /etc/hosts
+    hostname "$name"
+  fi
+  rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub /var/lib/NetworkManager/secret_key
+  # フォルダごと写すと /etc の権限まで変わるので、1 つずつ写す
+  while read -r file; do
+    cp -a "$from/$file" "/$file" || return
+  done < <(cd "$from" && find . -mindepth 2 -type f -printf '%P\n')
+  [ -s /etc/ssh/ssh_host_ed25519_key ] || return
+  sync
+}
+
+if [ "$(id -u)" -ne 0 ]; then
+  exec sudo "$0" "$@"
+fi
+umask 077
+me=$(tr -d '\0' 2>/dev/null </proc/device-tree/serial-number)
+[[ $me =~ ^[0-9a-f]{8,}$ ]] || { echo "本体の番号を読めないので、名前と鍵はそのままにします"; exit 0; }
+now=$(cat $NOW 2>/dev/null)
+
+case "${1:-}" in
+  clone)
+    name=$(cat /etc/hostname)
+    echo "この microSD を、複製の元にできる状態にします。"
+    echo "- この端末の SSH の鍵を消します。次に起動したラズパイが、それぞれ新しい鍵を作ります"
+    echo "- Wi-Fi のパスワード、URL、ページのログイン状態は残り、複製した全部に入ります"
+    if ! is_auto "$name" "$me"; then
+      echo "- 名前は、自分で付けた「$name」から、端末ごとの自動の名前 (kiosk-1a2b3c など) に変わります"
+    fi
+    echo "終わると電源が切れます。電源を入れずに microSD を抜いて、複製してください。"
+    read -r -p "続けますか？ [y/N] " answer </dev/tty
+    [[ $answer == [yY]* ]] || { echo "何も変えていません。"; exit 0; }
+    mkdir -p $DIR
+    echo clone >$NOW # 先に書く。途中で止まっても、次の起動で新しい鍵ができる
+    sync
+    echo raspberrypi >/etc/hostname
+    sed -i "s/^127\.0\.1\.1.*/127.0.1.1\traspberrypi/" /etc/hosts
+    find $DIR -mindepth 1 ! -path $NOW -delete
+    rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub
+    sync
+    systemctl poweroff
+    ;;
+  "")
+    [ "$now" != "$me" ] || exit 0
+    mkdir -p $DIR
+    if [ -z "$now" ]; then # 導入して最初の起動。いまの名前と鍵を、このラズパイのものとする
+      echo "$me" >$NOW
+      exit 0
+    fi
+    [ "$now" = clone ] || [ "$(cat $SWITCHING 2>/dev/null)" = "$now" ] || keep "$now" || exit 1
+    [ -d "$DIR/$me" ] || create "$me" || exit 1
+    echo "$now" >$SWITCHING
+    sync
+    use "$me" "$now" || exit 1
+    echo "$me" >$NOW.new
+    sync
+    mv $NOW.new $NOW
+    rm -f $SWITCHING
+    sync
+    [ "$(cat $NOW)" = "$me" ] || exit 1 # 書けていないのに再起動を繰り返さないように
+    echo "前と違うラズパイなので、この端末用の名前と鍵に替えました: $(cat /etc/hostname)"
+    systemctl --no-block reboot
+    sleep 60 # 再起動が始まるまで、ほかのサービスを始めさせない
+    ;;
+  *)
+    sed -n '4,5s/^# //p' "$0"
+    exit 1
+    ;;
+esac
+EOF
+  # 名前と鍵を使うものより先に動かす
+  put 644 /etc/systemd/system/kiosk-identity.service <<'EOF'
+[Unit]
+Description=Give this Raspberry Pi its own name and keys
+Wants=network-pre.target
+Before=network-pre.target NetworkManager.service avahi-daemon.service ssh.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/kiosk/identity
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
 write_user_files() {
   local transform=""
   [ "$1" = 0 ] || transform=" transform $1"
@@ -1248,17 +1730,17 @@ write_user_files() {
   cat >~/.config/sway/config <<EOF
 seat seat0 hide_cursor 3000
 
-# 起動してすぐはフル HD。出せない画面なら、kiosk-screen がその画面に合わせて直す
+# 起動してすぐはフル HD。出せない画面なら、screen がその画面に合わせて直す
 output * mode 1920x1080 scale 1$transform
-exec systemd-cat -t kiosk /usr/local/bin/kiosk-screen watch
+exec systemd-cat -t kiosk /usr/local/lib/kiosk/screen watch
 
 # Ctrl+Alt+F2 などで、文字の画面に切り替わらないようにする
 input type:keyboard xkb_options srvrkeys:none
 
 # 電源ボタン。ページがキーを独り占めしていても効くようにする
-bindsym --inhibited --no-repeat XF86PowerOff exec /usr/local/bin/kiosk-power
+bindsym --inhibited --no-repeat XF86PowerOff exec /usr/local/lib/kiosk/power
 
-exec systemd-cat -t kiosk /usr/local/bin/kiosk
+exec systemd-cat -t kiosk /usr/local/lib/kiosk/browser
 EOF
 
   # 後からつないだスピーカーやテレビも、最初から最大の音量にする
@@ -1279,13 +1761,13 @@ if [ -z "$WAYLAND_DISPLAY" ] && [ "$(tty)" = /dev/tty1 ]; then
   # Esc の長押しは裏で見張るので、起動は待たせない
   rm -f "$XDG_RUNTIME_DIR/kiosk-maintenance"
   stty -echo
-  (/usr/local/bin/kiosk-maintenance &)
+  (/usr/local/lib/kiosk/maintenance &)
 
   while [ ! -e "$XDG_RUNTIME_DIR/kiosk-maintenance" ]; do
     systemd-cat -t kiosk-sway sway
     sleep 1
   done
-  echo "Maintenance mode (type 'exit' to go back to the kiosk)"
+  echo "Maintenance mode. Type 'kiosk wifi' to set up Wi-Fi, 'exit' to go back to the kiosk."
   while read -r -s -t 0.5 -n 1; do :; done # 押し続けた Esc を読み捨てる
   stty echo
 fi
@@ -1340,7 +1822,7 @@ EOF
 wifi.powersave = 2
 EOF
 
-  # 電源キーですぐに切れないようにする (代わりに kiosk-power が確認し、1.5 秒の長押しで切る)。
+  # 電源キーですぐに切れないようにする (代わりに $LIB/power が確認し、1.5 秒の長押しで切る)。
   # 画面が動いていないときも、本体の電源ボタンは 5 秒の長押しで切れる
   put 644 /etc/systemd/logind.conf.d/50-kiosk.conf <<'EOF'
 [Login]
@@ -1354,7 +1836,7 @@ HandleHibernateKeyLongPress=ignore
 HandleRebootKey=ignore
 HandleRebootKeyLongPress=ignore
 EOF
-  # 以前はここで、特定のリモコンの電源ボタンだけを止めていた。今はどの機器でも kiosk-power が受けるので、残っていれば消す
+  # 以前はここで、特定のリモコンの電源ボタンだけを止めていた。今はどの機器でも $LIB/power が受けるので、残っていれば消す
   sudo rm -f /etc/udev/rules.d/99-disable-remote-power.rules
 }
 
