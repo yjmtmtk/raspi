@@ -1,6 +1,7 @@
 #!/bin/bash
 #
 # microSD を、ラズパイに挿して電源を入れるだけでキオスクになるようにする (Mac で実行する)
+# Prepares a microSD that turns a Raspberry Pi into a kiosk (run on a Mac)
 #
 #   1. Raspberry Pi Imager で「Raspberry Pi OS Lite (64-bit)」を microSD に書く
 #   2. microSD を Mac に挿したまま、これを実行する
@@ -9,89 +10,92 @@
 #
 # microSD に書くのは、答えた内容と、ラズパイの最初の起動で最新の setup.sh を取ってきて実行する
 # 指示だけ。何を入れてどう設定するかは、すべて setup.sh にある。
-# 答えた内容はこの Mac に覚えるので、次からは Enter を押すだけでよい。
 # macOS に入っている古い bash (3.2) でも動くように書く。
+#
+# 質問の決まり: Enter だけなら、いつも [ ] に出ている値になる。
+# [ ] に出すのは、このパソコンの設定から分かる値、前回の答え、標準の値の順で、先に見つかったもの。
 
 set -eu
 umask 077
 
 SAVED=${XDG_CONFIG_HOME:-$HOME/.config}/raspi-kiosk/settings
 MARK="# raspi-kiosk make-sd.sh"
+LANGS=(ja en ko zh-Hans zh-Hant)
+NAMES=(日本語 English 한국어 简体中文 繁體中文)
+L=1 # いまの言語。LANGS の何番目か
 
-die() { printf '\nエラー: %s\n' "$*" >&2; exit 1; }
+# m 日本語 英語 韓国語 簡体字 繁体字: いまの言語の文を出す
+m() { shift "$L"; printf '%s\n' "$1"; }
 
-# ask 変数名 質問 [既定値]
+die() { printf '\n%s: %s\n' "$(m エラー Error 오류 错误 錯誤)" "$*" >&2; exit 1; }
+
+# ask 変数名 質問 Enter だけのときの値 [その値の見せ方]
 ask() {
-  local answer
-  if [ -n "${3:-}" ]; then
-    read -r -p "$2 [$3]: " answer </dev/tty || true
-  else
-    read -r -p "$2: " answer </dev/tty || true
-  fi
-  printf -v "$1" '%s' "${answer:-${3:-}}"
+  local answer show=${4:-$3}
+  read -r -p "$2${show:+ [$show]}: " answer </dev/tty || true
+  printf -v "$1" '%s' "${answer:-$3}"
+}
+
+# yes 質問 y か n: はいなら成功
+yes() {
+  local typed
+  while :; do
+    ask typed "$1 (y/n)" "$2"
+    case "$typed" in
+      y | Y | yes) return 0 ;;
+      n | N | no) return 1 ;;
+    esac
+    m "y か n を入れてください。" "Please type y or n." "y 또는 n을 입력하세요." "请输入 y 或 n。" "請輸入 y 或 n。"
+  done
 }
 
 # YAML の "" の中に書ける形にする
 quote() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
 
 main() {
-  URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY=JP PAGES="" LANGUAGE=0
-  local card size pages=0 new="" custom="" key="" remote="" pub again tmp zone
+  URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY="" SSH=y PAGES=""
+  local card size pages=0 new="" custom="" key="" pub tmp zone
 
   tmp=$(mktemp -d)
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" EXIT
 
+  choose_language
   card=$(find_card)
   size=$(card_size "$card")
   # まだ一度も起動していないか。起動した後では、Linux がもうカードの全体に広がっている
   if grep -qE ' resize( |$)' "$card/cmdline.txt" || [ -f "$card/kiosk-setup/settings" ]; then new=1; fi
+  echo
   echo "microSD: $card${size:+ (${size}GB)}"
   # Imager の設定画面で決めたものがあれば、それを使う
   if grep -qE '^(users|user):' "$card/user-data" && ! grep -qF "$MARK" "$card/user-data"; then
     custom=1
-    echo "ユーザー、Wi-Fi、SSH は、Raspberry Pi Imager で決めた設定を使います。"
+    m "ユーザー、Wi-Fi、SSH は、Raspberry Pi Imager で決めた設定を使います。" \
+      "The user, Wi-Fi and SSH settings from Raspberry Pi Imager will be used." \
+      "사용자, Wi-Fi, SSH는 Raspberry Pi Imager에서 정한 설정을 사용합니다." \
+      "用户、Wi-Fi 和 SSH 将使用在 Raspberry Pi Imager 中的设置。" \
+      "使用者、Wi-Fi 和 SSH 將使用在 Raspberry Pi Imager 中的設定。"
   fi
 
-  if load; then
-    echo
-    echo "前回の設定:"
-    if [ -n "$URL" ]; then
-      echo "  URL:    $(printf '%s' "$URL" | sed -E 's#^([a-z]+://[^/?#]*).*#\1/...#')"
-    else
-      echo "  URL:    なし (microSD の public_html の中のページ)"
-    fi
-    echo "  向き:   $ROTATE"
-    echo "  言語:   $(language)"
-    [ -n "$custom" ] || echo "  Wi-Fi:  ${SSID:-使わない (有線 LAN)}"
-    ask again "この設定で書きますか? (Enter = はい / n = 変える)"
-    case "$again" in n | N | no) questions "$custom" ;; esac
-  else
-    questions "$custom"
-  fi
+  if ! load || ! same_again; then questions; fi
   check
-  if [ -z "$custom" ]; then
-    echo
-    echo "あとから、この Mac の SSH で中に入って、直したり調べたりできるようにしますか?"
-    ask remote "人に渡しきる端末なら n (Enter = はい / n = SSH を使わない)"
-    case "$remote" in n | N | no) remote="" ;; *) remote=1 ;; esac
-  fi
   choose_pages
-  save
+  # Imager で決めた Wi-Fi などは聞いていないので、前回の答えがなければ残さない
+  if [ -z "$custom" ] || [ -f "$SAVED" ]; then save; fi
 
   if [ -z "$custom" ]; then
-    [ -z "$remote" ] || find_key
+    [ "$SSH" = n ] || find_key
     zone=$(readlink /etc/localtime 2>/dev/null | sed -n 's#.*/zoneinfo/##p')
-    write_user_data "${zone:-Asia/Tokyo}" >"$tmp/user-data"
+    write_user_data "${zone:-Etc/UTC}" >"$tmp/user-data"
     write_network >"$tmp/network-config"
     printf 'dsmode: local\ninstance-id: kiosk-%s\n' "$(date +%s)" >"$tmp/meta-data"
   fi
   write_vendor >"$tmp/vendor-data"
   write_firstboot >"$tmp/firstboot.sh"
-  printf '%s\n' "$ROTATE" "$URL" "$([ -n "$custom" ] && echo - || echo "$COUNTRY")" "$pages" "$(language)" >"$tmp/settings"
+  printf '%s\n' "$ROTATE" "$URL" "$([ -n "$custom" ] && echo - || echo "$COUNTRY")" "$pages" "${LANGS[L]}" >"$tmp/settings"
 
   echo
-  echo "microSD に書いています..."
+  m "microSD に書いています..." "Writing to the microSD..." "microSD에 쓰는 중..." "正在写入 microSD..." "正在寫入 microSD..."
   mkdir -p "$card/kiosk-setup" "$card/public_html"
   put "$tmp/firstboot.sh" "$card/kiosk-setup/firstboot.sh"
   put "$tmp/settings" "$card/kiosk-setup/settings"
@@ -113,20 +117,50 @@ main() {
   if [ -z "$URL" ]; then
     # ページを置けるように、取り出さずに開いておく
     [ "$(uname)" != Darwin ] || open "$card/public_html" || true
-    echo "書き終わりました。microSD の public_html に index.html などのページを置いてください。何も置かなければ、使い方のページが出ます。"
-    echo "置いたら、取り出してから抜いてください。ページは、導入した後でも置き換えられます。"
-    [ "$pages" -eq 0 ] || echo "入りきらない大きいファイルは、導入が終わってから、PUBLIC_HTML というドライブに置いてください。"
+    m "書き終わりました。microSD の public_html に index.html などのページを置いてください。何も置かなければ、使い方のページが出ます。" \
+      "Done. Put index.html and your other files in public_html on the microSD. If you leave it empty, a how-to page is shown." \
+      "완료했습니다. microSD의 public_html에 index.html 등의 페이지를 넣으세요. 비워 두면 사용법 페이지가 표시됩니다." \
+      "写入完成。请把 index.html 等页面放入 microSD 的 public_html。如果留空，将显示使用说明页面。" \
+      "寫入完成。請把 index.html 等頁面放入 microSD 的 public_html。如果留空，將顯示使用說明頁面。"
+    m "置いたら、取り出してから抜いてください。ページは、導入した後でも置き換えられます。" \
+      "Then eject the microSD before you remove it. You can also replace the pages later." \
+      "넣은 후 microSD를 추출한 다음 빼세요. 페이지는 설치 후에도 바꿀 수 있습니다." \
+      "放好后，请先推出 microSD 再拔出。安装后也可以更换页面。" \
+      "放好後，請先退出 microSD 再拔出。安裝後也可以更換頁面。"
+    [ "$pages" -eq 0 ] ||
+      m "入りきらない大きいファイルは、導入が終わってから、PUBLIC_HTML というドライブに置いてください。" \
+        "If large files do not fit, put them on the drive called PUBLIC_HTML after the setup." \
+        "들어가지 않는 큰 파일은 설치가 끝난 후 PUBLIC_HTML 드라이브에 넣으세요." \
+        "放不下的大文件，请在安装完成后放入名为 PUBLIC_HTML 的驱动器。" \
+        "放不下的大檔案，請在安裝完成後放入名為 PUBLIC_HTML 的磁碟。"
   elif [ "$(uname)" = Darwin ]; then
-    diskutil eject "$card" >/dev/null || die "取り出せませんでした。Finder で取り出してから抜いてください"
-    echo "取り出しました。microSD を抜いて大丈夫です。"
+    diskutil eject "$card" >/dev/null ||
+      die "$(m "取り出せませんでした。Finder で取り出してから抜いてください" \
+        "Could not eject the microSD. Eject it in Finder before you remove it" \
+        "추출하지 못했습니다. Finder에서 추출한 다음 빼세요" \
+        "无法推出。请在访达中推出后再拔出" \
+        "無法退出。請在 Finder 中退出後再拔出")"
+    m "取り出しました。microSD を抜いて大丈夫です。" "Done. You can remove the microSD now." "추출했습니다. 이제 microSD를 빼도 됩니다." \
+      "已推出，现在可以拔出 microSD。" "已退出，現在可以拔出 microSD。"
   else
-    echo "書き終わりました。取り出してから抜いてください。"
+    m "書き終わりました。取り出してから抜いてください。" "Done. Eject the microSD before you remove it." "완료했습니다. microSD를 추출한 다음 빼세요." \
+      "写入完成。请先推出 microSD 再拔出。" "寫入完成。請先退出 microSD 再拔出。"
   fi
 
   echo
-  echo "ラズパイに挿して、テレビにつないで、電源を入れてください。"
-  echo "10 分ほどで、ひとりでにキオスクになります。進み具合はテレビに出ます。"
-  [ -z "$remote" ] || echo "中に入るためのコマンドは、導入中のテレビに出ます。"
+  m "ラズパイに挿して、テレビにつないで、電源を入れてください。" \
+    "Put it in the Raspberry Pi, connect the TV, and turn on the power." \
+    "라즈베리 파이에 넣고 TV를 연결한 다음 전원을 켜세요." \
+    "请将其插入树莓派，连接电视，然后接通电源。" \
+    "請將其插入樹莓派，連接電視，然後接上電源。"
+  m "10 分ほどで、ひとりでにキオスクになります。進み具合はテレビに出ます。" \
+    "It becomes a kiosk by itself in about 10 minutes. The TV shows the progress." \
+    "약 10분 후 자동으로 키오스크가 됩니다. 진행 상황은 TV에 표시됩니다." \
+    "大约 10 分钟后会自动变成信息亭。进度会显示在电视上。" \
+    "大約 10 分鐘後會自動變成資訊站。進度會顯示在電視上。"
+  [ -n "$custom" ] || [ "$SSH" = n ] ||
+    m "中に入るためのコマンドは、導入中のテレビに出ます。" "The TV shows the command to log in during the setup." "로그인 명령은 설치 중 TV에 표시됩니다." \
+      "登录所需的命令会在安装时显示在电视上。" "登入所需的指令會在安裝時顯示在電視上。"
 }
 
 find_card() {
@@ -134,20 +168,34 @@ find_card() {
   while :; do
     for dir in ${KIOSK_CARD:+"$KIOSK_CARD"} /Volumes/bootfs* "/media/${USER:-}"/bootfs* "/run/media/${USER:-}"/bootfs*; do
       [ -f "$dir/cmdline.txt" ] || continue
-      [ -z "$found" ] || die "microSD が 2 枚見つかりました。1 枚だけ挿してください"
+      [ -z "$found" ] ||
+        die "$(m "microSD が 2 枚見つかりました。1 枚だけ挿してください" "Found two microSD cards. Insert only one" "microSD가 2장 있습니다. 1장만 넣으세요" \
+          "找到两张 microSD，请只插入一张" "找到兩張 microSD，請只插入一張")"
       found=$dir
     done
     [ -z "$found" ] || break
     if [ -z "$waited" ]; then
-      echo "Raspberry Pi OS を書いた microSD を挿してください (挿してあるなら、一度抜いて挿し直す)..." >&2
+      m "Raspberry Pi OS を書いた microSD を挿してください (挿してあるなら、一度抜いて挿し直す)..." \
+        "Insert the microSD with Raspberry Pi OS (if it is already in, take it out and insert it again)..." \
+        "Raspberry Pi OS를 쓴 microSD를 넣으세요 (이미 넣었다면 뺐다가 다시 넣으세요)..." \
+        "请插入已写入 Raspberry Pi OS 的 microSD（如果已插入，请拔出后重新插入）..." \
+        "請插入已寫入 Raspberry Pi OS 的 microSD（如果已插入，請拔出後重新插入）..." >&2
       waited=1
     fi
     sleep 2
   done
   [[ -f $found/user-data && -f $found/meta-data ]] ||
-    die "この microSD は対応していません。Imager で「Raspberry Pi OS Lite (64-bit)」の新しいものを書いてください"
-  [ -f "$found/kernel8.img" ] || die "この microSD は 64-bit の Raspberry Pi OS ではありません"
-  [ -w "$found" ] || die "microSD に書き込めません。書き込み禁止のつまみを確かめてください"
+    die "$(m "この microSD は対応していません。Imager で「Raspberry Pi OS Lite (64-bit)」の新しいものを書いてください" \
+      "This microSD is not supported. Write the latest Raspberry Pi OS Lite (64-bit) with Imager" \
+      "지원하지 않는 microSD입니다. Imager로 최신 Raspberry Pi OS Lite (64-bit)를 쓰세요" \
+      "不支持此 microSD。请用 Imager 写入最新的 Raspberry Pi OS Lite (64-bit)" \
+      "不支援此 microSD。請用 Imager 寫入最新的 Raspberry Pi OS Lite (64-bit)")"
+  [ -f "$found/kernel8.img" ] ||
+    die "$(m "この microSD は 64-bit の Raspberry Pi OS ではありません" "This microSD does not have the 64-bit Raspberry Pi OS" "이 microSD는 64-bit Raspberry Pi OS가 아닙니다" \
+      "此 microSD 不是 64-bit 的 Raspberry Pi OS" "此 microSD 不是 64-bit 的 Raspberry Pi OS")"
+  [ -w "$found" ] ||
+    die "$(m "microSD に書き込めません。書き込み禁止のつまみを確かめてください" "Cannot write to the microSD. Check the lock switch on the adapter" "microSD에 쓸 수 없습니다. 쓰기 금지 스위치를 확인하세요" \
+      "无法写入 microSD。请检查写保护开关" "無法寫入 microSD。請檢查防寫開關")"
   echo "$found"
 }
 
@@ -164,106 +212,153 @@ card_size() {
   [ -z "$bytes" ] || echo $((bytes / 1000000000))
 }
 
-# パソコンから見える専用の領域 (public_html) の大きさを決める。残りを Linux が使う
-choose_pages() {
-  local typed max
-  if [ -z "$new" ] || [ -z "$size" ] || [ "$size" -lt 14 ]; then return 0; fi
-  max=$((size - 8)) # Linux は、導入した後の更新の余裕も見て 8GB は要る
-  if [ -z "$PAGES" ] || [ "$PAGES" -gt "$max" ]; then
-    # Linux には 16GB あれば足りる。小さいカードでは、分けないのを標準にする
-    PAGES=$((size >= 28 ? size - 16 : 0))
-  fi
-  echo
-  echo "microSD の一部を、パソコンからページや動画を入れられる専用の領域 (PUBLIC_HTML) にできます。"
-  echo "ネットワークのページだけを開くなら、0 にします。残りは Linux が使います。"
-  while :; do
-    ask typed "PUBLIC_HTML の大きさ (0 から $max GB)" "$PAGES"
-    if [[ $typed =~ ^[0-9]{1,5}$ ]] && [ "$((10#$typed))" -le "$max" ]; then
-      PAGES=$((10#$typed))
-      break
-    fi
-    echo "0 から $max までの数字を入れてください。"
-  done
-  pages=$PAGES
-  if [ "$pages" -gt 0 ]; then
-    echo "PUBLIC_HTML に ${pages}GB、Linux に $((size - pages))GB を使います。"
+# このパソコンの言語と地域。ja-JP、zh-Hant-TW、en_US のような形
+system_language() {
+  if [ "$(uname)" = Darwin ]; then
+    defaults read -g AppleLanguages 2>/dev/null | sed -n 's/^ *"\{0,1\}\([A-Za-z][A-Za-z0-9_-]*\).*/\1/p' | head -n 1
   else
-    echo "分けずに、全部を Linux が使います。"
+    echo "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"
   fi
+}
+
+system_country() {
+  local locale
+  if [ "$(uname)" = Darwin ]; then
+    locale=$(defaults read -g AppleLocale 2>/dev/null) || true
+  else
+    locale=${LC_ALL:-${LANG:-}}
+  fi
+  # 言語と違う地域を選んでいると、en_US@rg=gbzzzz のように後ろに付く
+  case "$locale" in
+    *rg=[a-zA-Z][a-zA-Z]zzzz*) locale=${locale##*rg=} ;;
+    *_[A-Z][A-Z] | *_[A-Z][A-Z][.@]*) locale=${locale#*_} locale=${locale##*_} ;;
+    *) return 0 ;;
+  esac
+  printf '%s\n' "${locale:0:2}" | tr '[:lower:]' '[:upper:]'
+}
+
+# これからの質問と、ラズパイの画面の言語。画面の言語は、後から設定ページで変えられる。
+# このパソコンの言語が 5 つになければ英語にする
+choose_language() {
+  local typed i line=""
+  case "$(system_language)" in
+    ja*) L=0 ;;
+    ko*) L=2 ;;
+    zh-Hant* | zh[-_]TW* | zh[-_]HK* | zh[-_]MO*) L=4 ;;
+    zh*) L=3 ;;
+    *) L=1 ;;
+  esac
+  for i in 0 1 2 3 4; do line="$line  $((i + 1)) ${NAMES[i]}"; done
+  echo "Language:$line"
+  while :; do
+    ask typed "1-5" $((L + 1)) "$((L + 1)) ${NAMES[L]}"
+    [[ ! $typed =~ ^[1-5]$ ]] || break
+  done
+  L=$((typed - 1))
+}
+
+# 前回の答えを見せて、そのまま使うかを聞く
+same_again() {
+  local wifi=""
+  echo
+  m "前回の設定:" "Last settings:" "지난번 설정:" "上次的设置：" "上次的設定："
+  if [ -n "$URL" ]; then
+    # 招待リンクのような秘密を含むことがあるので、サイトの名前だけを出す
+    echo "  URL: $(printf '%s' "$URL" | sed -E 's#^([a-z]+://[^/?#]*).*#\1/...#')"
+  else
+    echo "  URL: $(m "なし (microSD の public_html の中のページ)" "none (pages in public_html on the microSD)" "없음 (microSD의 public_html 페이지)" \
+      "无（microSD 中 public_html 的页面）" "無（microSD 中 public_html 的頁面）")"
+  fi
+  echo "  $(m 向き Rotation 방향 方向 方向): $ROTATE"
+  if [ -z "$custom" ]; then
+    wifi=$(m "使わない (有線 LAN)" "not used (Ethernet)" "사용 안 함 (유선 LAN)" "不使用（有线网络）" "不使用（有線網路）")
+    [ -z "$SSID" ] || wifi="$SSID${COUNTRY:+ ($COUNTRY)}"
+    echo "  Wi-Fi: $wifi"
+    echo "  SSH: $SSH"
+  fi
+  yes "$(m "この設定で書きますか?" "Use these settings?" "이 설정으로 쓸까요?" "使用这些设置吗？" "使用這些設定嗎？")" y
 }
 
 questions() {
   echo
-  choose_language
-  ask URL "表示する URL (microSD の public_html に置いたページを開くなら -)" "${URL:--}"
+  ask URL "$(m "表示する URL (- = microSD の public_html に置いたページ)" "URL to show (- = pages in public_html on the microSD)" "표시할 URL (- = microSD의 public_html 페이지)" \
+    "要显示的 URL（- = microSD 中 public_html 的页面）" "要顯示的 URL（- = microSD 中 public_html 的頁面）")" "${URL:--}"
   [ "$URL" != - ] || URL=""
-  ask ROTATE "画面の向き (横 = 0 / 縦 = 90 / 縦で上下が逆 = 270)" "$ROTATE"
-  [ -z "$1" ] || return 0
-  choose_wifi
-}
-
-# 設定ページや使い方のページの言語。導入した後も、設定ページで変えられる
-choose_language() {
-  local typed
-  echo "ラズパイの画面の言語:  1 日本語  2 English  3 한국어  4 简体中文  5 繁體中文"
   while :; do
-    ask typed "言語の番号 (Enter か 0 = このパソコンと同じ)" ""
-    [[ ! ${typed:-0} =~ ^[0-5]$ ]] || break
-    echo "0 から 5 までの数字を入れてください。"
+    ask ROTATE "$(m "画面の向き (0 = 横 / 90 = 縦 / 270 = 縦で上下が逆)" "Rotation (0 = landscape / 90 = portrait / 270 = portrait upside down)" "화면 방향 (0 = 가로 / 90 = 세로 / 270 = 세로 상하 반전)" \
+      "屏幕方向（0 = 横向 / 90 = 纵向 / 270 = 纵向倒置）" "螢幕方向（0 = 橫向 / 90 = 直向 / 270 = 直向倒置）")" "$ROTATE"
+    case "$ROTATE" in 0 | 90 | 180 | 270) break ;; esac
+    ROTATE=0
+    m "0、90、180、270 のどれかを入れてください。" "Please type 0, 90, 180 or 270." "0, 90, 180, 270 중 하나를 입력하세요." "请输入 0、90、180 或 270。" "請輸入 0、90、180 或 270。"
   done
-  LANGUAGE=${typed:-0}
-}
-
-language() {
-  local system=${LANG:-}
-  case "$LANGUAGE" in
-    1) echo ja ;;
-    2) echo en ;;
-    3) echo ko ;;
-    4) echo zh-Hans ;;
-    5) echo zh-Hant ;;
-    *)
-      [ "$(uname)" != Darwin ] || system=$(defaults read -g AppleLanguages 2>/dev/null | sed -n 's/^ *"\{0,1\}\([A-Za-z_-]*\).*/\1/p' | sed '/^$/d' | head -n 1)
-      case "$system" in
-        ja*) echo ja ;;
-        ko*) echo ko ;;
-        zh-Hant* | zh[-_]TW* | zh[-_]HK* | zh[-_]MO*) echo zh-Hant ;;
-        zh*) echo zh-Hans ;;
-        *) echo en ;;
-      esac
-      ;;
-  esac
+  [ -z "$custom" ] || return 0
+  choose_wifi
+  echo
+  m "あとから、この Mac の SSH で中に入って、直したり調べたりできるようにしますか? 人に渡しきる端末なら n にします。" \
+    "Do you want to log in from this Mac over SSH later, to fix or check things? Type n if you are giving the device away." \
+    "나중에 이 Mac에서 SSH로 접속해 고치거나 확인하시겠습니까? 다른 사람에게 줄 기기라면 n을 입력하세요." \
+    "以后要从这台 Mac 通过 SSH 登录，进行修复或检查吗？如果要把设备送给别人，请输入 n。" \
+    "以後要從這台 Mac 透過 SSH 登入，進行修復或檢查嗎？如果要把裝置送給別人，請輸入 n。"
+  if yes SSH "$SSH"; then SSH=y; else SSH=n; fi
 }
 
 choose_wifi() {
   local before=$SSID near="" typed problem
   [ "$(uname)" != Darwin ] || near=$(mac_wifi)
-  ask SSID "Wi-Fi の名前 (有線 LAN なら - を入れる)" "${near:-$SSID}"
-  if [ -z "$SSID" ] || [ "$SSID" = - ]; then
+  near=${near:-$SSID}
+  ask SSID "$(m "Wi-Fi の名前 (- = 有線 LAN)" "Wi-Fi name (- = Ethernet)" "Wi-Fi 이름 (- = 유선 LAN)" "Wi-Fi 名称（- = 有线网络）" "Wi-Fi 名稱（- = 有線網路）")" "${near:--}"
+  typed=$(system_country)
+  COUNTRY=${typed:-$COUNTRY}
+  if [ "$SSID" = - ]; then
     SSID="" WIFI_PASSWORD=""
     return
   fi
   [ "$SSID" = "$before" ] || WIFI_PASSWORD=""
 
-  echo "Wi-Fi のパスワードは、打ち間違いに気づけるように、そのまま表示します。"
+  m "Wi-Fi のパスワードは、打ち間違いに気づけるように、そのまま表示します。" \
+    "The Wi-Fi password is shown as you type, so that you can spot mistakes." \
+    "Wi-Fi 비밀번호는 잘못 입력한 것을 알 수 있도록 그대로 표시됩니다." \
+    "Wi-Fi 密码会直接显示，以便发现输入错误。" \
+    "Wi-Fi 密碼會直接顯示，以便發現輸入錯誤。"
   while :; do
-    ask typed "Wi-Fi のパスワード ($([ -n "$WIFI_PASSWORD" ] && echo "Enter = 前回と同じ" || echo "なければ Enter"))"
-    typed=${typed:-$WIFI_PASSWORD}
+    before=$(m "なし" "none" "없음" "无" "無")
+    [ -z "$WIFI_PASSWORD" ] || before=$(m "前回と同じ" "same as last time" "지난번과 같음" "与上次相同" "與上次相同")
+    ask typed "$(m "Wi-Fi のパスワード" "Wi-Fi password" "Wi-Fi 비밀번호" "Wi-Fi 密码" "Wi-Fi 密碼")" "$WIFI_PASSWORD" "$before"
     problem=$(password_problem "$typed")
     [ -n "$problem" ] || break
-    echo "$problem もう一度入れてください。"
+    echo "$problem"
   done
   WIFI_PASSWORD=$typed
+
+  # 使える電波が国ごとに違う。違う国にすると、つながらないことがある
+  while :; do
+    ask typed "$(m "Wi-Fi を使う国 (JP、US などの 2 文字)" "Country where you use the Wi-Fi (two letters, such as US or JP)" "Wi-Fi를 사용할 국가 (KR, US 등 두 글자)" \
+      "使用 Wi-Fi 的国家或地区（CN、US 等两个字母）" "使用 Wi-Fi 的國家或地區（TW、US 等兩個字母）")" "$COUNTRY"
+    typed=$(printf '%s' "$typed" | tr '[:lower:]' '[:upper:]')
+    ! known_country "$typed" || break
+    m "国の 2 文字の記号を入れてください。日本は JP、イギリスは GB です。" "Please type a two-letter country code. The United Kingdom is GB." "두 글자 국가 코드를 입력하세요. 한국은 KR입니다." \
+      "请输入两个字母的国家或地区代码。中国大陆是 CN。" "請輸入兩個字母的國家或地區代碼。台灣是 TW。"
+  done
+  COUNTRY=$typed
+}
+
+known_country() {
+  local list=/usr/share/zoneinfo/iso3166.tab
+  [[ $1 =~ ^[A-Z][A-Z]$ ]] || return 1
+  [ ! -f "$list" ] || grep -q "^$1[[:space:]]" "$list"
 }
 
 # Wi-Fi のパスワードとしてありえない形なら、理由を出す。合っているかどうかは、つないでみるまで分からない
 password_problem() {
   if printf '%s' "$1" | LC_ALL=C grep -q '[^ -~]'; then
-    echo "全角の文字など、使えない文字が入っています。"
+    m "全角の文字など、使えない文字が入っています。もう一度入れてください。" "It contains characters that cannot be used. Please try again." "사용할 수 없는 문자가 있습니다. 다시 입력하세요." \
+      "包含无法使用的字符。请重新输入。" "包含無法使用的字元。請重新輸入。"
   elif [ "${#1}" -gt 0 ] && [ "${#1}" -lt 8 ]; then
-    echo "短すぎます (${#1} 文字)。8 文字以上のはずです。"
+    m "短すぎます (${#1} 文字)。8 文字以上のはずです。もう一度入れてください。" "Too short (${#1} characters). It should have at least 8. Please try again." "너무 짧습니다 (${#1}자). 8자 이상이어야 합니다. 다시 입력하세요." \
+      "太短（${#1} 个字符），应至少 8 个。请重新输入。" "太短（${#1} 個字元），應至少 8 個。請重新輸入。"
   elif [ "${#1}" -gt 63 ] && ! printf '%s' "$1" | grep -qE '^[0-9A-Fa-f]{64}$'; then
-    echo "長すぎます (${#1} 文字)。63 文字までのはずです。"
+    m "長すぎます (${#1} 文字)。63 文字までのはずです。もう一度入れてください。" "Too long (${#1} characters). It should have at most 63. Please try again." "너무 깁니다 (${#1}자). 63자까지입니다. 다시 입력하세요." \
+      "太长（${#1} 个字符），最多 63 个。请重新输入。" "太長（${#1} 個字元），最多 63 個。請重新輸入。"
   fi
 }
 
@@ -282,10 +377,47 @@ mac_wifi() {
   printf '%s' "$name"
 }
 
+# パソコンから見える専用の領域 (public_html) の大きさを決める。残りを Linux が使う
+choose_pages() {
+  local typed max
+  if [ -z "$new" ] || [ -z "$size" ] || [ "$size" -lt 14 ]; then return 0; fi
+  max=$((size - 8)) # Linux は、導入した後の更新の余裕も見て 8GB は要る
+  if [ -z "$PAGES" ] || [ "$PAGES" -gt "$max" ]; then
+    # Linux には 16GB あれば足りる。小さいカードでは、分けないのを標準にする
+    PAGES=$((size >= 28 ? size - 16 : 0))
+  fi
+  echo
+  m "microSD の一部を、パソコンからページや動画を入れられる専用の領域 (PUBLIC_HTML) にできます。残りは Linux が使います。" \
+    "Part of the microSD can be a drive for your own pages and videos (PUBLIC_HTML), which you can open on a computer. Linux uses the rest." \
+    "microSD의 일부를 컴퓨터에서 페이지나 동영상을 넣을 수 있는 전용 영역(PUBLIC_HTML)으로 만들 수 있습니다. 나머지는 Linux가 사용합니다." \
+    "可以把 microSD 的一部分作为专用区域（PUBLIC_HTML），在电脑上放入页面和视频。其余部分由 Linux 使用。" \
+    "可以把 microSD 的一部分作為專用區域（PUBLIC_HTML），在電腦上放入頁面和影片。其餘部分由 Linux 使用。"
+  m "ネットワークのページだけを開くなら、0 にします。" "Type 0 if you only show pages from the network." "네트워크의 페이지만 열려면 0을 입력하세요." \
+    "如果只打开网络上的页面，请输入 0。" "如果只開啟網路上的頁面，請輸入 0。"
+  while :; do
+    ask typed "$(m "PUBLIC_HTML の大きさ (0 から $max GB)" "Size of PUBLIC_HTML (0 to $max GB)" "PUBLIC_HTML 크기 (0~$max GB)" "PUBLIC_HTML 的大小（0 到 $max GB）" "PUBLIC_HTML 的大小（0 到 $max GB）")" "$PAGES"
+    if [[ $typed =~ ^[0-9]{1,5}$ ]] && [ "$((10#$typed))" -le "$max" ]; then
+      PAGES=$((10#$typed))
+      break
+    fi
+    m "0 から $max までの数字を入れてください。" "Please type a number from 0 to $max." "0에서 $max 사이의 숫자를 입력하세요." "请输入 0 到 $max 的数字。" "請輸入 0 到 $max 的數字。"
+  done
+  pages=$PAGES
+  if [ "$pages" -gt 0 ]; then
+    m "PUBLIC_HTML に ${pages}GB、Linux に $((size - pages))GB を使います。" "${pages}GB for PUBLIC_HTML, $((size - pages))GB for Linux." "PUBLIC_HTML에 ${pages}GB, Linux에 $((size - pages))GB를 사용합니다." \
+      "PUBLIC_HTML 使用 ${pages}GB，Linux 使用 $((size - pages))GB。" "PUBLIC_HTML 使用 ${pages}GB，Linux 使用 $((size - pages))GB。"
+  else
+    m "分けずに、全部を Linux が使います。" "Linux uses the whole card." "나누지 않고 전부 Linux가 사용합니다." "不分区，全部由 Linux 使用。" "不分割，全部由 Linux 使用。"
+  fi
+}
+
 check() {
-  local text="$URL$SSID$WIFI_PASSWORD"
-  case "$ROTATE" in 0 | 90 | 180 | 270) ;; *) die "向きは 0 / 90 / 180 / 270 のどれかです: $ROTATE" ;; esac
-  case "$text" in *[[:cntrl:]]*) die "URL か Wi-Fi の設定に、使えない文字が入っています" ;; esac
+  case "$URL$SSID$WIFI_PASSWORD" in
+    *[[:cntrl:]]*)
+      die "$(m "URL か Wi-Fi の設定に、使えない文字が入っています" "The URL or Wi-Fi settings contain characters that cannot be used" "URL 또는 Wi-Fi 설정에 사용할 수 없는 문자가 있습니다" \
+        "URL 或 Wi-Fi 设置中包含无法使用的字符" "URL 或 Wi-Fi 設定中包含無法使用的字元")"
+      ;;
+  esac
 }
 
 load() {
@@ -298,8 +430,8 @@ load() {
       SSID) SSID=$value ;;
       WIFI_PASSWORD) WIFI_PASSWORD=$value ;;
       COUNTRY) COUNTRY=$value ;;
+      SSH) SSH=$value ;;
       PAGES) PAGES=$value ;;
-      LANGUAGE) LANGUAGE=$value ;;
     esac
   done <"$SAVED"
 }
@@ -307,7 +439,7 @@ load() {
 # 本人だけが読めるファイルに覚える (umask 077)
 save() {
   mkdir -p "$(dirname "$SAVED")"
-  printf '%s\n' "URL=$URL" "ROTATE=$ROTATE" "SSID=$SSID" "WIFI_PASSWORD=$WIFI_PASSWORD" "COUNTRY=$COUNTRY" "PAGES=$PAGES" "LANGUAGE=$LANGUAGE" >"$SAVED"
+  printf '%s\n' "URL=$URL" "ROTATE=$ROTATE" "SSID=$SSID" "WIFI_PASSWORD=$WIFI_PASSWORD" "COUNTRY=$COUNTRY" "SSH=$SSH" "PAGES=$PAGES" >"$SAVED"
 }
 
 # SSH はパスワードを使わず、この Mac の鍵で入る
@@ -318,7 +450,8 @@ find_key() {
       return
     fi
   done
-  echo "この Mac に SSH の鍵がないので作ります: ~/.ssh/id_ed25519"
+  m "この Mac に SSH の鍵がないので作ります: ~/.ssh/id_ed25519" "This Mac has no SSH key, so one is created: ~/.ssh/id_ed25519" "이 Mac에 SSH 키가 없어서 만듭니다: ~/.ssh/id_ed25519" \
+    "这台 Mac 没有 SSH 密钥，正在创建：~/.ssh/id_ed25519" "這台 Mac 沒有 SSH 金鑰，正在建立：~/.ssh/id_ed25519"
   mkdir -p ~/.ssh
   ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519
   key=$(head -n 1 ~/.ssh/id_ed25519.pub)
@@ -336,7 +469,7 @@ write_user_data() {
 $MARK
 manage_etc_hosts: true
 timezone: $1
-enable_ssh: $([ -n "$remote" ] && echo true || echo false)
+enable_ssh: $([ "$SSH" = n ] && echo false || echo true)
 ssh_pwauth: false
 users:
 - name: pi
@@ -345,7 +478,7 @@ users:
   groups: [adm, dialout, cdrom, audio, users, sudo, video, games, plugdev, input, gpio, spi, i2c, netdev, render]
   sudo: "ALL=(ALL) NOPASSWD:ALL"
 EOF
-  [ -z "$remote" ] || printf '  ssh_authorized_keys:\n  - %s\n' "$(quote "$key")"
+  [ "$SSH" = n ] || printf '  ssh_authorized_keys:\n  - %s\n' "$(quote "$key")"
 }
 
 write_network() {
