@@ -28,7 +28,7 @@ MARK="# raspi-kiosk make-sd.sh"
 LANGS=(ja en ko zh-Hans zh-Hant)
 NAMES=(日本語 English 한국어 简体中文 繁體中文)
 L=1 # いまの言語。LANGS の何番目か
-tmp="" awake=""
+tmp="" awake="" early=""
 
 # m 日本語 英語 韓国語 簡体字 繁体字: いまの言語の文を出す
 m() { shift "$L"; printf '%s\n' "$1"; }
@@ -63,11 +63,18 @@ main() {
   local card="" disk="" about="" age="" url="" bytes="" sum="" size pages=0 whole="" drive="" place max="" new="" custom="" key="" pub zone
 
   tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"; [ -z "$awake" ] || kill $awake 2>/dev/null' EXIT
+  trap 'finish' EXIT
 
   choose_language
   find_card # card (OS が入っている microSD の場所) か、disk (これから OS を書くもの) を決める
-  [ -z "$disk" ] || choose_os
+  if [ -n "$disk" ]; then
+    choose_os
+    # 質問に答えてもらっている間に、OS を用意しておく。止めるときに中の命令も一緒に止められるように、組を分ける
+    set -m
+    prepare_os </dev/null >/dev/null 2>&1 &
+    early=$!
+    set +m
+  fi
   size=$(card_size "${disk:-$card}")
   # まだ一度も起動していないか。起動した後では、Linux がもうカードの全体に広がっている
   if [ -n "$disk" ] || unused; then new=1; fi
@@ -205,6 +212,16 @@ wait_enter() {
   local typed
   read -r -p "$(m "終わったら Enter を押してください。microSD を取り出します" "Press Enter when you are finished. The microSD will be ejected" "끝나면 Enter를 누르세요. microSD를 추출합니다" \
     "完成后请按 Enter。将推出 microSD" "完成後請按 Enter。將退出 microSD"): " typed </dev/tty || exit 1
+}
+
+finish() {
+  exec 2>/dev/null # 止めたことの知らせを、画面に出さない
+  [ -z "$awake" ] || kill "$awake" 2>/dev/null || true
+  if [ -n "$early" ]; then
+    kill -- "-$early" 2>/dev/null || true
+    wait "$early" 2>/dev/null || true
+  fi
+  rm -rf "$tmp"
 }
 
 unused() { grep -qE ' resize( |$)' "$card/cmdline.txt" || [ -f "$card/kiosk-setup/settings" ]; }
@@ -418,7 +435,7 @@ capital() { printf '%s%s' "$(printf '%s' "${1:0:1}" | tr '[:lower:]' '[:upper:]'
 
 # 最新の OS を取ってきて、disk に書く。終わったら card に bootfs の場所を入れる
 write_os() {
-  local file=$CACHE/${url##*/} mb i at=0
+  local file=$CACHE/${url##*/} mb i at=0 shown=""
   # 同じターミナルで少し前に打っていれば、聞かれない
   if ! sudo -n -v 2>/dev/null; then
     echo
@@ -434,32 +451,27 @@ write_os() {
   awake=$!
   caffeinate -i -w $$ >/dev/null 2>&1 &
 
-  # 前に取ってきたものがあれば、それを使う。古い版は、新しい版を取り終わってから、同じ世代のものだけ消す
-  mkdir -p "$CACHE"
-  if [ ! -f "$file" ]; then
-    m "OS を取ってきています..." "Downloading the OS..." "OS를 다운로드하는 중..." "正在下载系统..." "正在下載系統..."
-    curl -fL -C - --progress-bar -o "$file.part" "$url" || no_download
-    mv "$file.part" "$file"
-    echo "$age $url $bytes $sum" >"$file.info"
-    for i in "$CACHE"/*"-raspios-$age-"*; do
-      case "$i" in "$file" | "$file.info") ;; *) rm -f "$i" ;; esac
-    done
-    mb=$(($(wc -c <"$file") / 1000000))
+  while [ ! -f "$tmp/got" ]; do
+    [ ! -f "$tmp/bad" ] || no_download
+    printf '\r%s... %s' "$(m "OS を取ってきています" "Downloading the OS" "OS를 다운로드하는 중" "正在下载系统" "正在下載系統")" "$(tr '\r' '\n' 2>/dev/null <"$tmp/progress" | grep -o '[0-9.]*%$' | tail -n 1)"
+    shown=1
+    sleep 1
+  done
+  [ -z "$shown" ] || echo
+  if [ -s "$tmp/got" ]; then
+    mb=$(($(cat "$tmp/got") / 1000000))
     m "取ってきた OS (${mb}MB) は、2 枚目で使えるように ~/Library/Caches/raspi-kiosk に残します。消してもかまいません。" \
       "The downloaded OS (${mb}MB) stays in ~/Library/Caches/raspi-kiosk for your next card. You can delete it." \
       "다운로드한 OS(${mb}MB)는 다음 카드에 쓸 수 있도록 ~/Library/Caches/raspi-kiosk에 남겨 둡니다. 삭제해도 됩니다." \
       "下载的系统（${mb}MB）会保留在 ~/Library/Caches/raspi-kiosk 中，供下一张卡使用。可以删除。" \
       "下載的系統（${mb}MB）會保留在 ~/Library/Caches/raspi-kiosk 中，供下一張卡使用。可以刪除。"
   fi
-
-  m "OS を展開しています..." "Unpacking the OS..." "OS 압축을 푸는 중..." "正在解压系统..." "正在解壓縮系統..."
-  if ! expand "$file" "$bytes" 2>"$tmp/error" || [ "$(shasum -a 256 "$tmp/os.img" | cut -d ' ' -f 1)" != "$sum" ]; then
-    cat "$tmp/error" >&2
-    rm -f "$file" "$file.info"
-    die "$(m "OS を展開できませんでした。Mac の空きが 4GB 以上あるか確かめて、もう一度実行してください" "Could not unpack the OS. Check that this Mac has at least 4GB free, and run this again" \
-      "OS 압축을 풀지 못했습니다. Mac에 4GB 이상의 여유 공간이 있는지 확인하고 다시 실행하세요" "无法解压系统。请确认这台 Mac 有 4GB 以上的可用空间，然后重新运行" "無法解壓縮系統。請確認這台 Mac 有 4GB 以上的可用空間，然後重新執行")"
-  fi
-
+  # 先頭の 4MB だけ待つ。残りは、展開が進むのに合わせて書く
+  until [ -f "$tmp/os.img" ] && [ "$(wc -c <"$tmp/os.img")" -ge 4194304 ]; do
+    [ ! -f "$tmp/bad" ] || not_unpacked
+    sleep 1
+  done
+  dd if="$tmp/os.img" of="$tmp/head" bs=4194304 count=1 2>/dev/null
   [ "$pages" -eq 0 ] || add_drive
 
   # 待っている間に差し替えられていたら、書かない
@@ -487,13 +499,45 @@ write_os() {
     "OS는 썼지만 bootfs가 나타나지 않습니다. microSD를 다시 넣고 다시 실행하세요" "系统已写入，但没有出现 bootfs。请重新插入 microSD 并再次运行" "系統已寫入，但沒有出現 bootfs。請重新插入 microSD 並再次執行")"
 }
 
+# 裏で、OS を取ってきて展開する。終わったところまでを、$tmp の got (取ってきた)、ok (展開した)、bad (失敗) で知らせる。
+# 前に取ってきたものがあれば、それを使う。古い版は、新しい版を取り終わってから、同じ世代のものだけ消す
+prepare_os() {
+  local file=$CACHE/${url##*/} i
+  trap '[ -f "$tmp/ok" ] || touch "$tmp/bad" 2>/dev/null' EXIT
+  mkdir -p "$CACHE"
+  if [ -f "$file" ]; then
+    touch "$tmp/got"
+  else
+    curl -fL -C - --progress-bar -o "$file.part" "$url" 2>"$tmp/progress"
+    mv "$file.part" "$file"
+    echo "$age $url $bytes $sum" >"$file.info"
+    for i in "$CACHE"/*"-raspios-$age-"*; do
+      case "$i" in "$file" | "$file.info") ;; *) rm -f "$i" ;; esac
+    done
+    wc -c <"$file" >"$tmp/size"
+    mv "$tmp/size" "$tmp/got"
+  fi
+  if ! expand "$file" "$bytes" 2>"$tmp/error" || [ "$(shasum -a 256 "$tmp/os.img" | cut -d ' ' -f 1)" != "$sum" ]; then
+    rm -f "$file" "$file.info"
+    exit 1
+  fi
+  touch "$tmp/ok"
+}
+
+not_unpacked() {
+  cat "$tmp/error" >&2 || true
+  die "$(m "OS を展開できませんでした。Mac の空きが 4GB 以上あるか確かめて、もう一度実行してください" "Could not unpack the OS. Check that this Mac has at least 4GB free, and run this again" \
+    "OS 압축을 풀지 못했습니다. Mac에 4GB 이상의 여유 공간이 있는지 확인하고 다시 실행하세요" "无法解压系统。请确认这台 Mac 有 4GB 以上的可用空间，然后重新运行" "無法解壓縮系統。請確認這台 Mac 有 4GB 以上的可用空間，然後重新執行")"
+}
+
 no_download() {
   die "$(m "OS を取ってこられませんでした。ネットワークを確かめて、もう一度実行してください" "Could not download the OS. Check the network and run this again" "OS를 다운로드하지 못했습니다. 네트워크를 확인하고 다시 실행하세요" \
     "无法下载系统。请检查网络，然后重新运行" "無法下載系統。請檢查網路，然後重新執行")"
 }
 
-# 3 は、書けたが、読み直すと違っていたとき
+# 3 は、書けたが、読み直すと違っていたとき。4 は、書いている間に、展開の方が失敗したとき
 not_written() {
+  [ "${1:-}" != 4 ] || not_unpacked
   [ "${1:-}" != 3 ] ||
     die "$(m "書いたものを読み直すと、元の OS と違っていました。microSD が傷んでいるかもしれません。別の microSD で試してください" \
       "What was read back differs from the OS that was written. The microSD may be damaged. Try another microSD" \
@@ -514,22 +558,31 @@ expand() {
   (
     set -o pipefail
     cd "$tmp"
-    mkfile -n "$2" os.img
-    { COPYFILE_DISABLE=1 tar --format ustar --uid 0 --gid 0 -cf - os.img 2>/dev/null || true; } | head -c 512 >first
-    rm -f os.img
+    mkfile -n "$2" blank
+    { COPYFILE_DISABLE=1 tar --format ustar --uid 0 --gid 0 -cf - blank 2>/dev/null || true; } | head -c 512 >first
+    rm -f blank
     COPYFILE_DISABLE=1 tar --format raw -cJf first.xz first
     cat first.xz "$1" | tar -xOf - >os.img
   )
 }
 
-# $tmp/os.img を disk に書いて、読み直して比べる。先頭 (区画の表) は、残りが正しく書けてから最後に書く。
+# $tmp/os.img を disk に書いて、読み直して比べる。展開の途中なら、できた所まで書いて待つ。
+# 先頭 (区画の表。$tmp/head) は、展開したものが正しく、残りも書けてから、最後に書く。
 # 途中で macOS が中を見に来ないように、終わるまで開いたままにする。
 # 確認は s で飛ばせる。飛ばしても、先頭は必ず書いて確かめる
 burn() {
   sudo -n bash -c '
     set -eu -o pipefail
-    from=$1 to=$2 all=$3 block=4194304 step=32
+    from=$1/os.img head=$1/head done=$1/ok bad=$1/bad to=$2 all=$3 block=4194304 step=32
     copy() { dd if="$from" of="$to" bs=$block skip="$1" seek="$1" count="$2" conv=notrunc 2>/dev/null; }
+    # 書く分の展開が終わるまで待つ
+    ready() {
+      until [ -f "$done" ]; do
+        [ ! -f "$bad" ] || { echo; exit 4; }
+        [ "$1" -ge "$all" ] || [ "$(wc -c <"$from")" -lt "$1" ] || return 0
+        sleep 1
+      done
+    }
     # 読めなければ短くなり、比べたときに分かる
     part() { { dd if="$1" bs=$block skip="$2" count="$3" 2>/dev/null || true; } | head -c "$4"; }
     show() { printf "\r%s... %d%%" "$1" $(($2 * 100 / count)); }
@@ -540,6 +593,7 @@ burn() {
     [ "$7" = 0 ] || dd if=/dev/zero of="$to" bs=$block seek="$7" count=1 conv=notrunc 2>/dev/null
     for ((at = 1; at < count; at += step)); do
       show "$4" "$at"
+      ready $(((at + step) * block))
       copy "$at" "$step"
     done
     show "$4" "$count"; echo
@@ -568,24 +622,24 @@ burn() {
       [ "$left" -lt "$most" ] || left=$most
       part "$to" "$at" "$step" "$left" | cmp -s - <(part "$from" "$at" "$step" "$left") || exit 3
     done
-    copy 0 1
-    part "$to" 0 1 "$block" | cmp -s - <(part "$from" 0 1 "$block") || exit 3
+    dd if="$head" of="$to" bs=$block count=1 conv=notrunc 2>/dev/null
+    part "$to" 0 1 "$block" | cmp -s - "$head" || exit 3
     if [ -n "$skip" ]; then printf "\n%s\n" "$6"; else show "$5" "$count"; echo; fi
-  ' burn "$tmp/os.img" "/dev/r$disk" "$bytes" "$1" "$2" "$3" "$at" </dev/null
+  ' burn "$tmp" "/dev/r$disk" "$bytes" "$1" "$2" "$3" "$at" </dev/null
 }
 
-# 書く前の OS の区画の表に、専用の領域 (カードの最後の pages GB) を足す。at は、始まりが 4MB の何個目か
+# これから書く区画の表 ($tmp/head) に、専用の領域 (カードの最後の pages GB) を足す。at は、始まりが 4MB の何個目か
 add_drive() {
   local all start i line=""
   all=$(($(disk_bytes "$disk") / 512))
   start=$(((all - pages * 1000000000 / 512) / 8192 * 8192))
   # 3 つ目がもう使われている OS なら、何もしない
-  [ -z "$(dd if="$tmp/os.img" bs=1 skip=478 count=16 2>/dev/null | tr -d '\0' | od -An -tx1)" ] || return 0
+  [ -z "$(dd if="$tmp/head" bs=1 skip=478 count=16 2>/dev/null | tr -d '\0' | od -An -tx1)" ] || return 0
   for i in 0x0 0xfe 0xff 0xff 0x7 0xfe 0xff 0xff $((start)) $((start >> 8)) $((start >> 16)) $((start >> 24)) \
     $((all - start)) $(((all - start) >> 8)) $(((all - start) >> 16)) $(((all - start) >> 24)); do
     line=$line$(printf '\\%03o' $((i & 255)))
   done
-  printf "$line" | dd of="$tmp/os.img" bs=1 seek=478 conv=notrunc 2>/dev/null
+  printf "$line" | dd of="$tmp/head" bs=1 seek=478 conv=notrunc 2>/dev/null
   at=$((start / 8192))
 }
 
