@@ -689,6 +689,7 @@ def welcome():
     text = Path(WELCOME).read_text()
     if PUBLIC == DRIVE:
         text = text.replace("<code>bootfs</code> の <code>public_html</code> に、", "<code>PUBLIC_HTML</code> というドライブに、")
+        text = text.replace("置けるのは約 400MB まで、名前は半角の英数字です。", "動画などの大きいファイルも置けます。")
     for ja, other in sorted(words.table(words.WELCOME).items(), key=lambda pair: -len(pair[0])):
         text = text.replace(ja, other)
     return text.encode()
@@ -2001,37 +2002,42 @@ WELCOME = {
     '<html lang="ja">': ['<html lang="en">', '<html lang="ko">', '<html lang="zh-Hans">', '<html lang="zh-Hant">'],
     "はじめに": ["Getting started", "시작하기", "入门", "開始使用"],
     "このラズパイの使い方": ["How to use this Raspberry Pi", "이 라즈베리 파이 사용법", "本树莓派的使用方法", "本樹莓派的使用方法"],
-    "電源を入れると、決めたページを全画面で開きます。<br>まだ何も決めていないので、この説明が出ています。": [
-        "When turned on, it shows your page in full screen.<br>No page is set yet, so you see this guide.", "전원을 켜면 정해 둔 페이지를 전체 화면으로 엽니다.<br>아직 정하지 않아서 이 안내가 나옵니다.",
-        "通电后会全屏打开指定的页面。<br>目前尚未指定页面，因此显示本说明。", "接上電源後會以全螢幕開啟指定的頁面。<br>目前尚未指定頁面，因此顯示本說明。"],
-    "くわしい説明": ["Full guide", "자세한 안내", "详细说明", "詳細說明"],
+    "電源を入れると、決めたページを全画面で開きます。<br>まだ開くページがないので、この説明が出ています。": [
+        "When turned on, it shows your page in full screen.<br>There is no page to show yet, so you see this guide.", "전원을 켜면 정해 둔 페이지를 전체 화면으로 엽니다.<br>아직 열 페이지가 없어서 이 안내가 나옵니다.",
+        "通电后会全屏打开指定的页面。<br>目前还没有可打开的页面，因此显示本说明。", "接上電源後會以全螢幕開啟指定的頁面。<br>目前還沒有可開啟的頁面，因此顯示本說明。"],
+    "くわしい説明<br>GitHub": ["Full guide<br>GitHub", "자세한 안내<br>GitHub", "详细说明<br>GitHub", "詳細說明<br>GitHub"],
     "自分のページを出す": ["Show your own page", "내 페이지 표시하기", "显示自己的页面", "顯示自己的頁面"],
     "Web サイトを開く": ["Show a website", "웹사이트 열기", "打开网站", "開啟網站"],
-    "Wi-Fi につなぐ": ["Connect to Wi-Fi", "Wi-Fi 연결하기", "连接 Wi-Fi", "連線 Wi-Fi"],
+    "設定ページを開く": ["Open the settings", "설정 페이지 열기", "打开设置页面", "開啟設定頁面"],
     "リモコンと電源": ["Remote and power", "리모컨과 전원", "遥控器和电源", "遙控器和電源"],
     "電源を切り、microSD をパソコンに挿す": ["Turn off the power and put the microSD in a computer", "전원을 끄고 microSD를 컴퓨터에 꽂습니다", "关闭电源，把 microSD 插入电脑", "關閉電源，把 microSD 插入電腦"],
-    "<code>bootfs</code> の <code>public_html</code> に、自分の <code>index.html</code> を置く": [
-        "Put your <code>index.html</code> in <code>public_html</code> on <code>bootfs</code>", "<code>bootfs</code>의 <code>public_html</code>에 내 <code>index.html</code>을 넣습니다",
-        "把自己的 <code>index.html</code> 放入 <code>bootfs</code> 的 <code>public_html</code>", "把自己的 <code>index.html</code> 放入 <code>bootfs</code> 的 <code>public_html</code>"],
-    "<code>PUBLIC_HTML</code> というドライブに、自分の <code>index.html</code> を置く": [
-        "Put your <code>index.html</code> on the drive named <code>PUBLIC_HTML</code>", "<code>PUBLIC_HTML</code> 드라이브에 내 <code>index.html</code>을 넣습니다",
-        "把自己的 <code>index.html</code> 放入名为 <code>PUBLIC_HTML</code> 的磁盘", "把自己的 <code>index.html</code> 放入名為 <code>PUBLIC_HTML</code> 的磁碟"],
+    "<code>bootfs</code> の <code>public_html</code> に、<code>index.html</code> と画像などを置く": [
+        "Put <code>index.html</code>, images and so on in <code>public_html</code> on <code>bootfs</code>", "<code>bootfs</code>의 <code>public_html</code>에 <code>index.html</code>과 이미지 등을 넣습니다",
+        "把 <code>index.html</code> 和图片等放入 <code>bootfs</code> 的 <code>public_html</code>", "把 <code>index.html</code> 和圖片等放入 <code>bootfs</code> 的 <code>public_html</code>"],
+    "<code>PUBLIC_HTML</code> というドライブに、<code>index.html</code> と画像などを置く": [
+        "Put <code>index.html</code>, images and so on on the drive named <code>PUBLIC_HTML</code>", "<code>PUBLIC_HTML</code> 드라이브에 <code>index.html</code>과 이미지 등을 넣습니다",
+        "把 <code>index.html</code> 和图片等放入名为 <code>PUBLIC_HTML</code> 的磁盘", "把 <code>index.html</code> 和圖片等放入名為 <code>PUBLIC_HTML</code> 的磁碟"],
+    "置けるのは約 400MB まで、名前は半角の英数字です。": [
+        "Up to about 400MB, with plain English file names.", "약 400MB까지, 파일 이름은 영문자와 숫자만 씁니다.",
+        "最多约 400MB，文件名只能用英文字母和数字。", "最多約 400MB，檔名只能用英文字母和數字。"],
+    "動画などの大きいファイルも置けます。": ["Large files such as videos are fine too.", "동영상 같은 큰 파일도 넣을 수 있습니다.", "也可以放入视频等大文件。", "也可以放入影片等大檔案。"],
     "microSD を戻して、電源を入れる": ["Put the microSD back and turn on the power", "microSD를 다시 꽂고 전원을 켭니다", "把 microSD 插回，打开电源", "把 microSD 插回，打開電源"],
-    "<code>bootfs</code> の <code>kiosk_url.txt</code> に、URL を 1 行だけ書く。空に戻すと <code>public_html</code> を開く": [
-        "Write the URL on one line in <code>kiosk_url.txt</code> on <code>bootfs</code>. Empty it to show <code>public_html</code> again", "<code>bootfs</code>의 <code>kiosk_url.txt</code>에 URL을 한 줄로 씁니다. 비우면 <code>public_html</code>을 엽니다",
-        "在 <code>bootfs</code> 的 <code>kiosk_url.txt</code> 中写入一行 URL。清空则打开 <code>public_html</code>", "在 <code>bootfs</code> 的 <code>kiosk_url.txt</code> 中寫入一行 URL。清空則開啟 <code>public_html</code>"],
-    "リモコンの「戻る」か、キーボードの <code>Esc</code> を、2 秒以内に 5 回押す": [
+    "設定ページの「Wi-Fi」でつなぐ。有線 LAN は挿すだけ": [
+        "Connect with “Wi-Fi” in the settings. For wired LAN, just plug it in", "설정 페이지의 'Wi-Fi'에서 연결합니다. 유선 LAN은 꽂기만 하면 됩니다",
+        "在设置页面的“Wi-Fi”中连接。有线网络插上即可", "在設定頁面的「Wi-Fi」中連線。有線網路插上即可"],
+    "「開くページ」で URL を入れる": ["Enter the URL in “Page to show”", "'표시할 페이지'에서 URL을 입력합니다", "在“显示的页面”中输入 URL", "在「顯示的頁面」中輸入 URL"],
+    "前に開いた URL は、一覧から選べます。": ["URLs you opened before can be chosen from the list.", "전에 연 URL은 목록에서 고를 수 있습니다.", "以前打开过的 URL 可从列表中选择。", "以前開啟過的 URL 可從清單中選擇。"],
+    "リモコンの「戻る」か、キーボードの <code>Esc</code> を、2 秒以内に 5&nbsp;回押す": [
         "Press Back on the remote or <code>Esc</code> on a keyboard 5 times within 2 seconds", "리모컨의 '뒤로'나 키보드의 <code>Esc</code>를 2초 안에 5번 누릅니다",
         "在 2 秒内按 5 次遥控器的返回键或键盘的 <code>Esc</code>", "在 2 秒內按 5 次遙控器的返回鍵或鍵盤的 <code>Esc</code>"],
-    "設定の画面で「Wi-Fi」を選ぶ": ["Choose “Wi-Fi” in the settings", "설정 화면에서 'Wi-Fi'를 고릅니다", "在设置画面中选择“Wi-Fi”", "在設定畫面中選擇「Wi-Fi」"],
-    "矢印と決定でパスワードを入れる": ["Enter the password with the arrows and OK", "화살표와 확인으로 비밀번호를 입력합니다", "用方向键和确定键输入密码", "用方向鍵和確定鍵輸入密碼"],
-    "有線 LAN は、挿すだけで使えます。": ["Wired LAN works as soon as you plug it in.", "유선 LAN은 꽂기만 하면 됩니다.", "有线网络插上即可使用。", "有線網路插上即可使用。"],
-    "電源ボタンを短く押すと、切るかどうかを聞く": ["Press the power button briefly to be asked before turning off", "전원 버튼을 짧게 누르면 끌지 물어봅니다", "短按电源按钮，会询问是否关机", "短按電源按鈕，會詢問是否關機"],
+    "矢印と決定で選ぶ": ["Choose with the arrows and OK", "화살표와 확인으로 고릅니다", "用方向键和确定键选择", "用方向鍵和確定鍵選擇"],
+    "Wi-Fi、開くページ、音量、画面の向き、夜の消灯、更新、言語などを変えられます。": [
+        "Change the Wi-Fi, page, volume, rotation, night screen-off, language and more.", "Wi-Fi, 표시할 페이지, 음량, 화면 방향, 야간 화면 끄기, 업데이트, 언어 등을 바꿀 수 있습니다.",
+        "可更改 Wi-Fi、显示的页面、音量、屏幕方向、夜间熄屏、更新、语言等。", "可變更 Wi-Fi、顯示的頁面、音量、螢幕方向、夜間關閉螢幕、更新、語言等。"],
+    "電源ボタンを短く押すと、切るかどうかを聞く": [
+        "Press the power button briefly to be asked before turning off", "전원 버튼을 짧게 누르면 끌지 물어봅니다", "短按电源按钮，会询问是否关机", "短按電源按鈕，會詢問是否關機"],
     "1.5 秒押し続けると、聞かずに切れる": ["Hold it for 1.5 seconds to turn off without asking", "1.5초 동안 누르면 묻지 않고 꺼집니다", "按住 1.5 秒，直接关机", "按住 1.5 秒，直接關機"],
     "音量キーで、音の大きさが変わる": ["The volume keys change the volume", "음량 키로 소리 크기를 바꿉니다", "用音量键调节音量", "用音量鍵調整音量"],
-    "「戻る」を続けて 5 回押すと、設定の画面が出る。URL、向き、音量なども変えられる": [
-        "Press Back 5 times in a row for the settings: URL, orientation, volume, language and more", "'뒤로'를 연속 5번 누르면 설정 화면이 나옵니다. URL, 방향, 음량 등도 바꿀 수 있습니다",
-        "连续按 5 次返回键会出现设置画面，可更改 URL、方向、音量等", "連續按 5 次返回鍵會出現設定畫面，可變更 URL、方向、音量等"],
 }
 EOF
 }
@@ -2046,8 +2052,8 @@ write_welcome() {
 <style>
   * { box-sizing: border-box; margin: 0 }
   body {
-    min-height: 100vh; padding: 5vmin 6vmin; display: flex; flex-direction: column; justify-content: center; gap: 3.5vmin;
-    background: #10151c; color: #e8ecf1; font: 2.6vmin/1.65 sans-serif
+    min-height: 100vh; padding: 4vmin 6vmin; display: flex; flex-direction: column; justify-content: center; gap: 3vmin;
+    background: #10151c; color: #e8ecf1; font: 2.6vmin/1.6 sans-serif; word-break: auto-phrase
   }
   header { display: flex; justify-content: space-between; align-items: center }
   h1 { font-size: 5vmin; line-height: 1.35 }
@@ -2055,51 +2061,53 @@ write_welcome() {
   main { display: grid; grid-template-columns: 1fr 1fr; gap: 3vmin }
   @media (orientation: portrait) { main { grid-template-columns: 1fr } }
   section { background: #1b232e; border-radius: 1.6vmin; padding: 2.6vmin 3.2vmin }
+  :lang(ko) body { word-break: keep-all }
+  section p { color: #a9b4c2; margin-top: .6vmin }
   h2 { font-size: 3.3vmin; margin-bottom: 1vmin; color: #ffd479 }
   ol, ul { padding-left: 1.4em }
   code { font: 1em monospace; color: #9fe0ff }
-  figure { flex: none; text-align: center; color: #a9b4c2; font-size: 2.2vmin }
-  .qr { display: block; width: 14vmin; margin: 0 auto .6vmin; border-radius: .8vmin }
+  figure { flex: none; text-align: center; color: #a9b4c2; font-size: 2.2vmin; line-height: 1.35 }
+  .qr { display: block; width: 13vmin; margin: 0 auto .5vmin; border-radius: .8vmin }
   html:lang(ja) .en, html:not(:lang(ja)) .ja { display: none } /* 日本語なら、日本語の README を開く */
 </style>
 
 <header>
   <div>
     <h1>このラズパイの使い方</h1>
-    <p>電源を入れると、決めたページを全画面で開きます。<br>まだ何も決めていないので、この説明が出ています。</p>
+    <p>電源を入れると、決めたページを全画面で開きます。<br>まだ開くページがないので、この説明が出ています。</p>
   </div>
   <figure>
     <svg class="qr ja" viewBox="0 0 37 37" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h37v37h-37z"/><path d="M2 2h7v1h-7zM11 2h3v1h-3zM15 2h1v1h-1zM19 2h2v1h-2zM24 2h1v1h-1zM28 2h7v1h-7zM2 3h1v1h-1zM8 3h1v1h-1zM10 3h3v1h-3zM14 3h1v1h-1zM16 3h1v1h-1zM18 3h1v1h-1zM24 3h1v1h-1zM28 3h1v1h-1zM34 3h1v1h-1zM2 4h1v1h-1zM4 4h3v1h-3zM8 4h1v1h-1zM10 4h1v1h-1zM14 4h1v1h-1zM17 4h1v1h-1zM20 4h2v1h-2zM23 4h2v1h-2zM28 4h1v1h-1zM30 4h3v1h-3zM34 4h1v1h-1zM2 5h1v1h-1zM4 5h3v1h-3zM8 5h1v1h-1zM10 5h1v1h-1zM16 5h1v1h-1zM18 5h1v1h-1zM21 5h3v1h-3zM26 5h1v1h-1zM28 5h1v1h-1zM30 5h3v1h-3zM34 5h1v1h-1zM2 6h1v1h-1zM4 6h3v1h-3zM8 6h1v1h-1zM11 6h3v1h-3zM18 6h3v1h-3zM22 6h2v1h-2zM25 6h1v1h-1zM28 6h1v1h-1zM30 6h3v1h-3zM34 6h1v1h-1zM2 7h1v1h-1zM8 7h1v1h-1zM14 7h2v1h-2zM18 7h1v1h-1zM22 7h2v1h-2zM28 7h1v1h-1zM34 7h1v1h-1zM2 8h7v1h-7zM10 8h1v1h-1zM12 8h1v1h-1zM14 8h1v1h-1zM16 8h1v1h-1zM18 8h1v1h-1zM20 8h1v1h-1zM22 8h1v1h-1zM24 8h1v1h-1zM26 8h1v1h-1zM28 8h7v1h-7zM10 9h1v1h-1zM12 9h1v1h-1zM16 9h1v1h-1zM18 9h1v1h-1zM25 9h1v1h-1zM2 10h1v1h-1zM8 10h1v1h-1zM10 10h1v1h-1zM15 10h2v1h-2zM19 10h1v1h-1zM25 10h1v1h-1zM27 10h2v1h-2zM31 10h3v1h-3zM3 11h1v1h-1zM5 11h3v1h-3zM9 11h1v1h-1zM11 11h3v1h-3zM17 11h1v1h-1zM19 11h1v1h-1zM21 11h1v1h-1zM24 11h2v1h-2zM30 11h3v1h-3zM2 12h1v1h-1zM4 12h2v1h-2zM8 12h1v1h-1zM10 12h3v1h-3zM17 12h1v1h-1zM22 12h2v1h-2zM26 12h3v1h-3zM30 12h1v1h-1zM32 12h2v1h-2zM2 13h2v1h-2zM5 13h2v1h-2zM12 13h1v1h-1zM14 13h1v1h-1zM17 13h1v1h-1zM24 13h1v1h-1zM26 13h8v1h-8zM2 14h1v1h-1zM4 14h8v1h-8zM13 14h7v1h-7zM22 14h1v1h-1zM26 14h1v1h-1zM28 14h2v1h-2zM4 15h1v1h-1zM7 15h1v1h-1zM11 15h3v1h-3zM15 15h1v1h-1zM17 15h2v1h-2zM20 15h1v1h-1zM22 15h2v1h-2zM25 15h2v1h-2zM28 15h1v1h-1zM33 15h2v1h-2zM3 16h6v1h-6zM10 16h1v1h-1zM17 16h1v1h-1zM22 16h1v1h-1zM24 16h1v1h-1zM26 16h3v1h-3zM30 16h2v1h-2zM33 16h1v1h-1zM3 17h2v1h-2zM6 17h2v1h-2zM10 17h2v1h-2zM16 17h2v1h-2zM20 17h1v1h-1zM24 17h4v1h-4zM31 17h2v1h-2zM34 17h1v1h-1zM6 18h1v1h-1zM8 18h7v1h-7zM18 18h2v1h-2zM22 18h1v1h-1zM24 18h1v1h-1zM26 18h2v1h-2zM29 18h2v1h-2zM34 18h1v1h-1zM2 19h2v1h-2zM5 19h1v1h-1zM7 19h1v1h-1zM9 19h1v1h-1zM11 19h3v1h-3zM15 19h1v1h-1zM17 19h2v1h-2zM20 19h4v1h-4zM25 19h1v1h-1zM28 19h1v1h-1zM31 19h2v1h-2zM34 19h1v1h-1zM2 20h1v1h-1zM4 20h5v1h-5zM10 20h1v1h-1zM14 20h2v1h-2zM17 20h1v1h-1zM19 20h1v1h-1zM21 20h1v1h-1zM23 20h7v1h-7zM31 20h4v1h-4zM3 21h2v1h-2zM6 21h1v1h-1zM9 21h2v1h-2zM13 21h1v1h-1zM16 21h3v1h-3zM21 21h2v1h-2zM24 21h1v1h-1zM28 21h1v1h-1zM30 21h4v1h-4zM2 22h3v1h-3zM6 22h1v1h-1zM8 22h1v1h-1zM11 22h1v1h-1zM13 22h2v1h-2zM16 22h1v1h-1zM19 22h3v1h-3zM24 22h1v1h-1zM26 22h2v1h-2zM29 22h3v1h-3zM34 22h1v1h-1zM2 23h1v1h-1zM7 23h1v1h-1zM9 23h2v1h-2zM14 23h1v1h-1zM16 23h5v1h-5zM24 23h2v1h-2zM29 23h2v1h-2zM2 24h1v1h-1zM4 24h1v1h-1zM6 24h9v1h-9zM16 24h3v1h-3zM27 24h1v1h-1zM30 24h4v1h-4zM2 25h1v1h-1zM4 25h1v1h-1zM7 25h1v1h-1zM10 25h1v1h-1zM13 25h1v1h-1zM16 25h1v1h-1zM21 25h1v1h-1zM24 25h2v1h-2zM27 25h2v1h-2zM31 25h3v1h-3zM2 26h3v1h-3zM8 26h1v1h-1zM10 26h1v1h-1zM12 26h1v1h-1zM17 26h2v1h-2zM21 26h2v1h-2zM26 26h6v1h-6zM10 27h3v1h-3zM14 27h4v1h-4zM19 27h1v1h-1zM21 27h1v1h-1zM23 27h1v1h-1zM25 27h2v1h-2zM30 27h1v1h-1zM32 27h1v1h-1zM34 27h1v1h-1zM2 28h7v1h-7zM17 28h3v1h-3zM22 28h1v1h-1zM24 28h3v1h-3zM28 28h1v1h-1zM30 28h1v1h-1zM32 28h2v1h-2zM2 29h1v1h-1zM8 29h1v1h-1zM13 29h1v1h-1zM15 29h1v1h-1zM17 29h2v1h-2zM20 29h1v1h-1zM24 29h3v1h-3zM30 29h3v1h-3zM34 29h1v1h-1zM2 30h1v1h-1zM4 30h3v1h-3zM8 30h1v1h-1zM11 30h2v1h-2zM14 30h1v1h-1zM19 30h1v1h-1zM21 30h2v1h-2zM26 30h6v1h-6zM2 31h1v1h-1zM4 31h3v1h-3zM8 31h1v1h-1zM11 31h1v1h-1zM14 31h1v1h-1zM16 31h3v1h-3zM20 31h1v1h-1zM22 31h2v1h-2zM25 31h3v1h-3zM29 31h3v1h-3zM33 31h2v1h-2zM2 32h1v1h-1zM4 32h3v1h-3zM8 32h1v1h-1zM11 32h2v1h-2zM14 32h1v1h-1zM17 32h3v1h-3zM21 32h1v1h-1zM25 32h1v1h-1zM27 32h1v1h-1zM29 32h2v1h-2zM33 32h2v1h-2zM2 33h1v1h-1zM8 33h1v1h-1zM14 33h4v1h-4zM20 33h3v1h-3zM24 33h1v1h-1zM27 33h6v1h-6zM2 34h7v1h-7zM10 34h2v1h-2zM13 34h3v1h-3zM19 34h1v1h-1zM21 34h1v1h-1zM24 34h3v1h-3zM29 34h1v1h-1zM31 34h1v1h-1zM33 34h1v1h-1z"/></svg>
     <svg class="qr en" viewBox="0 0 33 33" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h33v33h-33z"/><path d="M2 2h7v1h-7zM10 2h3v1h-3zM15 2h1v1h-1zM19 2h1v1h-1zM24 2h7v1h-7zM2 3h1v1h-1zM8 3h1v1h-1zM11 3h1v1h-1zM14 3h2v1h-2zM18 3h1v1h-1zM20 3h1v1h-1zM22 3h1v1h-1zM24 3h1v1h-1zM30 3h1v1h-1zM2 4h1v1h-1zM4 4h3v1h-3zM8 4h1v1h-1zM10 4h2v1h-2zM13 4h1v1h-1zM15 4h1v1h-1zM19 4h3v1h-3zM24 4h1v1h-1zM26 4h3v1h-3zM30 4h1v1h-1zM2 5h1v1h-1zM4 5h3v1h-3zM8 5h1v1h-1zM14 5h4v1h-4zM19 5h3v1h-3zM24 5h1v1h-1zM26 5h3v1h-3zM30 5h1v1h-1zM2 6h1v1h-1zM4 6h3v1h-3zM8 6h1v1h-1zM11 6h2v1h-2zM16 6h1v1h-1zM20 6h1v1h-1zM24 6h1v1h-1zM26 6h3v1h-3zM30 6h1v1h-1zM2 7h1v1h-1zM8 7h1v1h-1zM10 7h6v1h-6zM18 7h1v1h-1zM20 7h1v1h-1zM24 7h1v1h-1zM30 7h1v1h-1zM2 8h7v1h-7zM10 8h1v1h-1zM12 8h1v1h-1zM14 8h1v1h-1zM16 8h1v1h-1zM18 8h1v1h-1zM20 8h1v1h-1zM22 8h1v1h-1zM24 8h7v1h-7zM12 9h1v1h-1zM14 9h1v1h-1zM16 9h1v1h-1zM20 9h2v1h-2zM2 10h1v1h-1zM4 10h1v1h-1zM8 10h2v1h-2zM12 10h1v1h-1zM14 10h3v1h-3zM18 10h1v1h-1zM22 10h1v1h-1zM25 10h1v1h-1zM28 10h1v1h-1zM30 10h1v1h-1zM3 11h1v1h-1zM7 11h1v1h-1zM10 11h3v1h-3zM14 11h1v1h-1zM17 11h2v1h-2zM20 11h6v1h-6zM29 11h2v1h-2zM4 12h1v1h-1zM6 12h3v1h-3zM11 12h1v1h-1zM13 12h5v1h-5zM19 12h1v1h-1zM21 12h1v1h-1zM24 12h5v1h-5zM30 12h1v1h-1zM2 13h4v1h-4zM10 13h3v1h-3zM14 13h1v1h-1zM17 13h1v1h-1zM23 13h1v1h-1zM26 13h2v1h-2zM2 14h1v1h-1zM4 14h6v1h-6zM15 14h2v1h-2zM18 14h1v1h-1zM24 14h2v1h-2zM30 14h1v1h-1zM4 15h2v1h-2zM7 15h1v1h-1zM9 15h3v1h-3zM14 15h2v1h-2zM17 15h3v1h-3zM21 15h2v1h-2zM24 15h2v1h-2zM29 15h2v1h-2zM2 16h3v1h-3zM6 16h3v1h-3zM10 16h1v1h-1zM12 16h2v1h-2zM17 16h1v1h-1zM20 16h2v1h-2zM23 16h4v1h-4zM30 16h1v1h-1zM2 17h3v1h-3zM7 17h1v1h-1zM9 17h4v1h-4zM15 17h1v1h-1zM18 17h1v1h-1zM20 17h3v1h-3zM24 17h2v1h-2zM4 18h1v1h-1zM8 18h4v1h-4zM13 18h1v1h-1zM15 18h1v1h-1zM18 18h1v1h-1zM20 18h1v1h-1zM22 18h3v1h-3zM30 18h1v1h-1zM4 19h1v1h-1zM7 19h1v1h-1zM10 19h1v1h-1zM12 19h1v1h-1zM17 19h1v1h-1zM19 19h1v1h-1zM21 19h1v1h-1zM24 19h2v1h-2zM28 19h3v1h-3zM2 20h3v1h-3zM7 20h3v1h-3zM11 20h1v1h-1zM13 20h5v1h-5zM21 20h1v1h-1zM26 20h2v1h-2zM30 20h1v1h-1zM4 21h3v1h-3zM13 21h1v1h-1zM16 21h1v1h-1zM20 21h1v1h-1zM22 21h1v1h-1zM24 21h1v1h-1zM26 21h1v1h-1zM2 22h3v1h-3zM8 22h5v1h-5zM14 22h3v1h-3zM18 22h1v1h-1zM22 22h6v1h-6zM29 22h1v1h-1zM10 23h3v1h-3zM15 23h4v1h-4zM20 23h1v1h-1zM22 23h1v1h-1zM26 23h3v1h-3zM30 23h1v1h-1zM2 24h7v1h-7zM10 24h1v1h-1zM13 24h1v1h-1zM17 24h2v1h-2zM20 24h1v1h-1zM22 24h1v1h-1zM24 24h1v1h-1zM26 24h1v1h-1zM30 24h1v1h-1zM2 25h1v1h-1zM8 25h1v1h-1zM11 25h3v1h-3zM15 25h1v1h-1zM21 25h2v1h-2zM26 25h1v1h-1zM30 25h1v1h-1zM2 26h1v1h-1zM4 26h3v1h-3zM8 26h1v1h-1zM13 26h3v1h-3zM17 26h1v1h-1zM21 26h7v1h-7zM30 26h1v1h-1zM2 27h1v1h-1zM4 27h3v1h-3zM8 27h1v1h-1zM11 27h2v1h-2zM14 27h1v1h-1zM17 27h2v1h-2zM21 27h3v1h-3zM26 27h3v1h-3zM30 27h1v1h-1zM2 28h1v1h-1zM4 28h3v1h-3zM8 28h1v1h-1zM10 28h1v1h-1zM14 28h1v1h-1zM17 28h1v1h-1zM19 28h2v1h-2zM23 28h1v1h-1zM26 28h1v1h-1zM29 28h2v1h-2zM2 29h1v1h-1zM8 29h1v1h-1zM11 29h2v1h-2zM15 29h3v1h-3zM20 29h1v1h-1zM22 29h1v1h-1zM25 29h3v1h-3zM2 30h7v1h-7zM10 30h2v1h-2zM15 30h3v1h-3zM22 30h1v1h-1zM26 30h2v1h-2zM30 30h1v1h-1z"/></svg>
-    <figcaption>くわしい説明</figcaption>
+    <figcaption>くわしい説明<br>GitHub</figcaption>
   </figure>
 </header>
 
 <main>
   <section>
-    <h2>自分のページを出す</h2>
+    <h2>設定ページを開く</h2>
     <ol>
-      <li>電源を切り、microSD をパソコンに挿す
-      <li><code>bootfs</code> の <code>public_html</code> に、自分の <code>index.html</code> を置く
-      <li>microSD を戻して、電源を入れる
+      <li>リモコンの「戻る」か、キーボードの <code>Esc</code> を、2 秒以内に 5&nbsp;回押す
+      <li>矢印と決定で選ぶ
     </ol>
+    <p>Wi-Fi、開くページ、音量、画面の向き、夜の消灯、更新、言語などを変えられます。</p>
   </section>
   <section>
     <h2>Web サイトを開く</h2>
     <ol>
-      <li>電源を切り、microSD をパソコンに挿す
-      <li><code>bootfs</code> の <code>kiosk_url.txt</code> に、URL を 1 行だけ書く。空に戻すと <code>public_html</code> を開く
-      <li>microSD を戻して、電源を入れる
+      <li>設定ページの「Wi-Fi」でつなぐ。有線 LAN は挿すだけ
+      <li>「開くページ」で URL を入れる
     </ol>
+    <p>前に開いた URL は、一覧から選べます。</p>
   </section>
   <section>
-    <h2>Wi-Fi につなぐ</h2>
+    <h2>自分のページを出す</h2>
     <ol>
-      <li>リモコンの「戻る」か、キーボードの <code>Esc</code> を、2 秒以内に 5 回押す
-      <li>設定の画面で「Wi-Fi」を選ぶ
-      <li>矢印と決定でパスワードを入れる
+      <li>電源を切り、microSD をパソコンに挿す
+      <li><code>bootfs</code> の <code>public_html</code> に、<code>index.html</code> と画像などを置く
+      <li>microSD を戻して、電源を入れる
     </ol>
-    <p>有線 LAN は、挿すだけで使えます。</p>
+    <p>置けるのは約 400MB まで、名前は半角の英数字です。</p>
   </section>
   <section>
     <h2>リモコンと電源</h2>
@@ -2107,7 +2115,6 @@ write_welcome() {
       <li>電源ボタンを短く押すと、切るかどうかを聞く
       <li>1.5 秒押し続けると、聞かずに切れる
       <li>音量キーで、音の大きさが変わる
-      <li>「戻る」を続けて 5 回押すと、設定の画面が出る。URL、向き、音量なども変えられる
     </ul>
   </section>
 </main>
