@@ -74,7 +74,8 @@ If you just press Enter, the value in `[ ]` is used. It is what your Mac is set 
 | Question | Answer |
 | --- | --- |
 | Language | Language of the next questions, the screens on the TV and the `kiosk` commands: `1` Japanese, `2` English, `3` Korean, `4` Simplified Chinese, `5` Traditional Chinese |
-| Erase everything? | Asked only when the microSD has no Raspberry Pi OS or has been used. Check the name and size of the disk before you type `y`. If you just press Enter, nothing is erased |
+| Erase everything? | Asked when the microSD has no Raspberry Pi OS. USB sticks are offered too, so check the name and size of the disk before you type `y`. If you just press Enter, nothing is erased |
+| microSD already used | `1` erase everything and start over with the OS, `2` keep the OS and write only the settings, `3` stop. If you just press Enter, it stops and changes nothing |
 | OS to write | Asked when a new generation or version is out and there is more than one to choose from. Pick a number. With "already downloaded", there is no download to wait for, and the card gets the same version as before |
 | URL | URL to open. `-` opens [your own pages on the microSD](#show-your-own-pages-from-the-microsd) |
 | Size of PUBLIC_HTML | [Size in GB of the drive for your own pages and videos](#make-room-for-large-files). With `0`, no drive is made, and you can put up to about 400 MB of pages in `public_html` in `bootfs`. You cannot change it later. Not asked for cards smaller than 14 GB |

@@ -219,18 +219,8 @@ find_card() {
     sleep 2
   done
   if [[ -f $card/user-data && -f $card/meta-data && -f $card/kernel8.img ]]; then
-    # 一度使った microSD は、最新の OS から作り直すこともできる
-    if ! unused; then
-      found=$(removable_disks "$card")
-      if [ -n "$found" ]; then
-        m "この microSD は、もう使われています。最新の OS から作り直すこともできます。n なら、いまの OS のまま設定だけを書きます。" \
-          "This microSD has been used. You can start over with the latest OS. With n, the OS stays and only the settings are written." \
-          "이미 사용한 microSD입니다. 최신 OS로 다시 만들 수도 있습니다. n이면 지금의 OS에 설정만 씁니다." \
-          "此 microSD 已使用过。可以用最新的系统重新制作。输入 n 则保留现有系统，只写入设置。" \
-          "此 microSD 已使用過。可以用最新的系統重新製作。輸入 n 則保留現有系統，只寫入設定。"
-        ! may_erase "$found" || return 0
-      fi
-    fi
+    unused || used_card
+    [ -z "$disk" ] || return 0
   else
     m "この microSD の OS には対応していません。「${OS_NAME}」の新しいものが要ります。" \
       "The OS on this microSD is not supported. It needs the latest $OS_NAME." \
@@ -244,6 +234,40 @@ find_card() {
   [ -w "$card" ] ||
     die "$(m "microSD に書き込めません。書き込み禁止のつまみを確かめてください" "Cannot write to the microSD. Check the lock switch on the adapter" "microSD에 쓸 수 없습니다. 쓰기 금지 스위치를 확인하세요" \
       "无法写入 microSD。请检查写保护开关" "無法寫入 microSD。請檢查防寫開關")"
+}
+
+# もう使われている microSD。別のことに使っているものかもしれないので、選ぶまで何もしない
+used_card() {
+  local typed first=2
+  m "この microSD は、もう使われています。" "This microSD has already been used." "이미 사용한 microSD입니다." "此 microSD 已经使用过。" "此 microSD 已經使用過。"
+  found=$(removable_disks "$card")
+  if [ -n "$found" ]; then
+    first=1
+    show_disk "$found"
+    echo "  1  $(m "全部消して、OS から作り直す" "Erase everything and start over with the OS" "모두 지우고 OS부터 다시 만들기" "全部清除，从系统开始重新制作" "全部清除，從系統開始重新製作")"
+  fi
+  echo "  2  $(m "いまの OS のまま、キオスクの設定だけを書く" "Keep the OS and write only the kiosk settings" "지금의 OS에 키오스크 설정만 쓰기" "保留现有系统，只写入信息亭设置" "保留現有系統，只寫入資訊站設定")"
+  echo "  3  $(m "やめる" "Stop" "중지" "停止" "停止")"
+  while :; do
+    ask typed "$first-3" 3
+    [[ ! $typed =~ ^[$first-3]$ ]] || break
+  done
+  case "$typed" in
+    1) disk=$found card="" ;;
+    3) stopped ;;
+  esac
+}
+
+# 消すディスクを見せる。about は、書く直前にもう一度比べる
+show_disk() {
+  about=$(describe "$1")
+  echo
+  echo "  $about"
+  m "USB メモリも候補に出ます。名前と大きさが、使う microSD のものか確かめてください。" \
+    "USB sticks are offered too. Check that the name and size are those of your microSD." \
+    "USB 메모리도 후보에 나옵니다. 이름과 크기가 사용할 microSD의 것인지 확인하세요." \
+    "U 盘也会出现在候选中。请确认名称和大小是要使用的 microSD。" \
+    "隨身碟也會出現在候選中。請確認名稱和大小是要使用的 microSD。"
 }
 
 stopped() {
@@ -286,9 +310,7 @@ describe() {
 }
 
 may_erase() {
-  about=$(describe "$1")
-  echo
-  echo "  $about"
+  show_disk "$1"
   yes "$(m "中身を全部消して、$OS_NAME を書きますか?" "Erase everything on it and write $OS_NAME?" "내용을 모두 지우고 ${OS_NAME}를 쓸까요?" \
     "清除全部内容并写入 $OS_NAME 吗？" "清除全部內容並寫入 $OS_NAME 嗎？")" n || return 1
   disk=$1 card=""

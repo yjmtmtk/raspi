@@ -40,6 +40,7 @@ async function makeSd(io, mac) {
   say("この microSD には Raspberry Pi OS が入っていません。");
   print();
   print(`  disk4: Built In SDXC Reader, ${size}GB, /Volumes/NO NAME`);
+  say("USB メモリも候補に出ます。名前と大きさが、使う microSD のものか確かめてください。");
   if (!await yes("erase", m("中身を全部消して、$OS_NAME を書きますか?", os), "n")) {
     print();
     print(`${m("エラー")}: ${m("やめました。何も消していません")}`);
