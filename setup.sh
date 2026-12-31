@@ -53,6 +53,7 @@ FILES=(
   "$HOME/.config/kiosk-night"
   "$HOME/.config/kiosk-clear"
   "$HOME/.config/kiosk-lang"
+  "$HOME/.config/kiosk-api"
   "$HOME/.config/wireplumber/wireplumber.conf.d/50-kiosk.conf"
   "$HOME/.bash_profile"
 )
@@ -420,6 +421,7 @@ import fcntl
 import http.server
 import io
 import json
+import mimetypes
 import os
 import re
 import select
@@ -435,7 +437,7 @@ import urllib.error
 import urllib.request
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 sys.dont_write_bytecode = True
 words = SourceFileLoader("words", "/usr/local/lib/kiosk/words").load_module()
@@ -451,6 +453,8 @@ CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 # 見張りに使う DevTools は、既定のプロファイルでは使えない
 PROFILE = CONFIG / "kiosk-chromium"
 CLEAR = CONFIG / "kiosk-clear"  # 設定ページが置く。次に開く前に、ブラウザのデータを消す (all は全部、cache はキャッシュだけ)
+API = CONFIG / "kiosk-api"  # 設定ページで API を許可したサイト。例: https://example.com
+SCREEN = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "kiosk-screen-asked"  # API で頼まれた画面の on / off。settings が見る
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / PROFILE.name  # Chromium がキャッシュを置く場所
 
 NETWORK_WAIT = 60  # 起動時にネットワークを待つ上限 (秒)
@@ -603,6 +607,103 @@ def welcome():
     return text.encode()
 
 
+def site_of(url):
+    """サイトを表す文字列 (オリジン)。http と https でなければ None"""
+    parts = urlsplit(url)
+    host = parts.netloc.rpartition("@")[2].lower().removesuffix({"http": ":80", "https": ":443"}.get(parts.scheme, "-"))
+    return f"{parts.scheme}://{host}" if parts.scheme in ("http", "https") else None
+
+
+def allowed_site():
+    """API を使ってよい外のサイト。いま開くことになっているサイトで、設定ページで許可したものだけ"""
+    try:
+        site = API.read_text().strip()
+    except OSError:
+        return None
+    return site if site == site_of(read_url()) else None
+
+
+class Refused(Exception):
+    """頼みごとに応えられない。中身は返事の番号と理由"""
+
+
+def output(*args):
+    return subprocess.run(args, capture_output=True, text=True, timeout=10, env={**os.environ, "LC_ALL": "C.UTF-8"}).stdout
+
+
+def api_info(own, asked):
+    disk = shutil.disk_usage(PUBLIC if PUBLIC.exists() else "/")
+    try:
+        temperature = round(int(Path("/sys/class/thermal/thermal_zone0/temp").read_text()) / 1000, 1)
+        model = Path("/proc/device-tree/model").read_text().strip("\0")
+    except (OSError, ValueError):
+        temperature = model = None
+    return {"name": os.uname().nodename, "model": model, "language": words.lang(), "temperature": temperature,
+            "uptime": int(time.monotonic()), "storage": {"free": disk.free, "total": disk.total}}
+
+
+def api_network(own, asked):
+    kinds = [line.split(":") for line in output("nmcli", "-t", "-f", "TYPE,STATE", "device").splitlines()]
+    now = [kind for kind, state in kinds if state == "connected" and kind in ("ethernet", "wifi")]
+    result = {"connected": bool(now), "type": {"ethernet": "wired", "wifi": "wifi"}[now[0]] if now else None, "signal": None}
+    ssid = None
+    for line in output("nmcli", "-t", "-e", "no", "-f", "IN-USE,SIGNAL,SSID", "device", "wifi", "list", "--rescan", "no").splitlines():
+        used, signal_, name = line.split(":", 2)
+        if used == "*":
+            result["signal"], ssid = int(signal_), name
+    # どこにある端末かが分かるものは、外のサイトには渡さない
+    return {**result, "ssid": ssid, "ip": local_ip()} if own else result
+
+
+def api_files(own, asked):
+    top = PUBLIC.resolve()
+    folder = (top / asked.get("path", "").strip("/")).resolve()
+    if not folder.is_relative_to(top) or not folder.is_dir():
+        raise Refused(404, "そのフォルダーはありません")
+    files = []
+    for path in sorted(folder.iterdir(), key=lambda path: path.name):
+        # Mac と Windows が自分で作るものは出さない
+        if path.name.startswith(".") or path.name == "System Volume Information":
+            continue
+        about = path.stat()
+        files.append({"name": path.name, "folder": path.is_dir(), "url": "/" + quote(str(path.relative_to(top))) + "/" * path.is_dir(),
+                      "type": None if path.is_dir() else mimetypes.guess_type(path.name)[0], "size": about.st_size, "modified": int(about.st_mtime)})
+    return {"files": files}
+
+
+def api_screen(own, asked):
+    if asked:
+        on = asked.get("on")
+        if not isinstance(on, bool):
+            raise Refused(400, '{"on": true} か {"on": false} を送ってください')
+        SCREEN.write_text("on" if on else "off")  # キーを押したら必ずつくように、キーの見張りにも伝える
+        output("swaymsg", f"output * power {'on' if on else 'off'}")
+    screens = json.loads(output("swaymsg", "-t", "get_outputs") or "[]")
+    if not screens:
+        raise Refused(503, "画面がつながっていません")
+    return {"on": screens[0]["power"], "width": screens[0]["rect"]["width"], "height": screens[0]["rect"]["height"]}
+
+
+def api_volume(own, asked):
+    level, muted = asked.get("level"), asked.get("muted")
+    if asked and (level is None and muted is None or level is not None and (type(level) not in (int, float) or not 0 <= level <= 100)
+                  or muted is not None and not isinstance(muted, bool)):
+        raise Refused(400, '{"level": 0 から 100, "muted": true か false} を送ってください。片方だけでもかまいません')
+    if level is not None:
+        output("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{round(level)}%")
+    if muted is not None:
+        output("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", str(int(muted)))
+    now = output("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@").split()  # 例: Volume: 0.45 [MUTED]
+    if len(now) < 2:
+        raise Refused(503, "音の出力先がありません")
+    return {"level": round(float(now[1]) * 100), "muted": len(now) > 2}
+
+
+# 見るもの (GET) と、変えるもの (POST)
+READ = {"info": api_info, "network": api_network, "files": api_files, "screen": api_screen, "volume": api_volume}
+CHANGE = {"screen": api_screen, "volume": api_volume}
+
+
 class Pages(http.server.SimpleHTTPRequestHandler):
     """public_html の中身を返す。標準のものに、動画の頭出しに要る「途中から」(Range) を足している"""
 
@@ -616,6 +717,64 @@ class Pages(http.server.SimpleHTTPRequestHandler):
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Cache-Control", "no-store")  # 差し替えたファイルが、必ず次から出るように
         super().end_headers()
+
+    def caller(self):
+        """API を呼んだのは、自分のページ (own) か、許可したサイト (site) か。どちらでもなければ None"""
+        if self.headers.get("Host") != f"localhost:{PORT}":
+            return None
+        # この 2 つはブラウザが付け、ページからは偽れない。埋め込みの広告などは、そのサイト自身の名前になる
+        if self.headers.get("Sec-Fetch-Site") == "same-origin":
+            return "own"
+        origin = self.headers.get("Origin")
+        return "site" if origin and origin == allowed_site() else None
+
+    def reply(self, status, result=None):
+        text = json.dumps(result, ensure_ascii=False).encode() if result is not None else b""
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(text)))
+        if self.caller() == "site":
+            self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.end_headers()
+        self.wfile.write(text)
+
+    def api(self, actions, asked):
+        caller = self.caller()
+        if not caller:
+            return self.reply(403, {"error": "このページからは使えません"})
+        action = actions.get(urlsplit(self.path).path.removeprefix("/api/"))
+        if not action:
+            return self.reply(404, {"error": "そのような API はありません"})
+        try:
+            result = action(caller == "own", asked)
+        except Refused as e:
+            return self.reply(e.args[0], {"error": e.args[1]})
+        except Exception as e:
+            log(f"API に失敗しました ({type(e).__name__})")
+            return self.reply(500, {"error": "うまくいきませんでした"})
+        self.reply(200, result)
+
+    def do_GET(self):
+        if not self.path.startswith("/api/"):
+            return super().do_GET()
+        # 見るだけのときは、画面や音量を変えるための値を受け取らない
+        path = parse_qs(urlsplit(self.path).query).get("path")
+        self.api(READ, {"path": path[0]} if path and urlsplit(self.path).path == "/api/files" else {})
+
+    def do_POST(self):
+        try:
+            size = int(self.headers.get("Content-Length", ""))
+            asked = json.loads(self.rfile.read(size)) if 0 < size <= 4096 else None
+        except ValueError:
+            asked = None
+        if not isinstance(asked, dict) or not asked:
+            self.close_connection = True  # 読み残しを、次の頼みごとと間違えない
+            return self.reply(400, {"error": "変えたいことを JSON で送ってください"})
+        self.api(CHANGE, asked)
+
+    def do_OPTIONS(self):  # 外のサイトが変える前に、ブラウザがしてくる問い合わせ
+        self.reply(204 if self.caller() else 403)
 
     def send_head(self):
         self.left = None
@@ -907,11 +1066,16 @@ def main():
     while sway_alive():
         started = time.monotonic()
         home = read_url()  # kiosk url で変わっていれば、新しい方を開く
-        if home == LOCAL:
+        site = allowed_site()
+        if home == LOCAL or site:
             serve_pages()
         prepare_profile()
         browser = Browser(with_ip(home))
         try:
+            # 外のサイトが localhost を呼ぶと、ブラウザが画面で許可を求める。ここで答えておき、出さないようにする
+            if home != LOCAL and site_of(home):
+                browser.call("Browser.setPermission", {"permission": {"name": "loopback-network"},
+                                                       "setting": "granted" if site else "denied", "origin": site_of(home)})
             reason = watch(browser, home)
         except Gone:
             reason = "ブラウザが終わりました"
@@ -1666,6 +1830,18 @@ WORDS = {
     "前に開いていたページも選べます。": ["You can also choose a page you used before.", "이전에 연 페이지도 고를 수 있습니다.", "也可以选择以前打开过的页面。", "也可以選擇以前開啟過的頁面。"],
     "このページを開く": ["Open this page", "이 페이지 열기", "打开此页面", "開啟此頁面"],
     "一覧から消す": ["Remove from the list", "목록에서 삭제", "从列表中删除", "從清單中刪除"],
+    "このサイトに API を許可する": ["Allow this site to use the API", "이 사이트에 API 허용", "允许此网站使用 API", "允許此網站使用 API"],
+    "する": ["On", "사용", "开启", "開啟"],
+    "このサイトに API を許可しますか？": ["Allow this site to use the API?", "이 사이트에 API를 허용할까요?", "要允许此网站使用 API 吗？", "要允許此網站使用 API 嗎？"],
+    "許可する": ["Allow", "허용", "允许", "允許"],
+    "{0}\n見られるもの: 端末の名前、温度、空き容量、つながり方、public_html のファイルの一覧\n変えられるもの: 画面のオン・オフ、音量\nWi-Fi の名前は見せません。許可すると、ページを開き直します。": [
+        "{0}\nIt can see: device name, temperature, free space, connection type, list of files in public_html\nIt can change: screen on/off, volume\nThe Wi-Fi name is not shared. The page is reopened.",
+        "{0}\n볼 수 있는 것: 기기 이름, 온도, 여유 공간, 연결 방식, public_html의 파일 목록\n바꿀 수 있는 것: 화면 켜기/끄기, 음량\nWi-Fi 이름은 알리지 않습니다. 허용하면 페이지를 다시 엽니다.",
+        "{0}\n可以查看：设备名称、温度、可用空间、连接方式、public_html 的文件列表\n可以更改：屏幕开关、音量\n不会提供 Wi-Fi 名称。允许后会重新打开页面。",
+        "{0}\n可以查看：裝置名稱、溫度、可用空間、連線方式、public_html 的檔案清單\n可以變更：螢幕開關、音量\n不會提供 Wi-Fi 名稱。允許後會重新開啟頁面。"],
+    "API の許可をやめますか？": ["Stop allowing the API?", "API 허용을 해제할까요?", "要停止允许 API 吗？", "要停止允許 API 嗎？"],
+    "許可をやめる": ["Stop allowing", "허용 해제", "停止允许", "停止允許"],
+    "このサイトのページを開き直します。": ["The page is reopened.", "페이지를 다시 엽니다.", "会重新打开页面。", "會重新開啟頁面。"],
     "変えています…": ["Changing…", "변경하는 중…", "正在更改…", "正在變更…"],
     "変えませんでした: {0}": ["Not changed: {0}", "변경하지 않았습니다: {0}", "未更改：{0}", "未變更：{0}"],
     "URL に空白が入っています": ["the URL contains a space", "URL에 공백이 있습니다", "URL 中有空格", "URL 中有空格"],
@@ -2221,6 +2397,7 @@ PAGE = f"file://{LIB}/settings.html"
 RUN = Path(os.environ["XDG_RUNTIME_DIR"])
 LOCK = RUN / "kiosk-settings.lock"
 UPDATE = RUN / "kiosk-update.log"
+ASKED = RUN / "kiosk-screen-asked"  # ページが API で頼んだ、画面の on / off
 SWAY = Path.home() / ".config/sway/config"
 NIGHT = Path.home() / ".config/kiosk-night"  # 画面を消す時刻とつける時刻。例: 22:00 07:00
 CLEAR = Path.home() / ".config/kiosk-clear"  # browser が次にページを開く前に、ここに書いたものを消す
@@ -2302,6 +2479,7 @@ def status():
     return {
         # 招待リンクのような秘密を含むことがあるので、サイトの名前だけを出す
         "site": "microSD の中のページ" if url == browser.LOCAL else urlsplit(url).hostname or "file",
+        "api": browser.allowed_site() is not None if url != browser.LOCAL and browser.site_of(url) else None,
         "urls": run("sudo", "-n", f"{LIB}/system", "urls").stdout.splitlines(),
         "volume": volume(),
         "rotate": rotation(),
@@ -2426,6 +2604,16 @@ def reopen():
     run("pkill", "-TERM", "-f", "--", "--user-data-dir=[^ ]*/kiosk-chromium ")
 
 
+def set_api(on):
+    """いま開いているサイトに、API を使わせるか"""
+    if on:
+        browser.API.write_text(browser.site_of(browser.read_url()) + "\n")
+    else:
+        browser.API.unlink(missing_ok=True)
+    reopen()
+    return {}
+
+
 def clear(what):
     """いつものページのブラウザのデータを、開き直すときに消す"""
     CLEAR.write_text(what)
@@ -2439,7 +2627,7 @@ def reset():
     for step in (lambda: set_url("-"), lambda: system("urls", "forget"), lambda: wifi("forget")):
         if "error" in (result := step()):
             return result
-    for path in (NIGHT, Path.home() / ".config/kiosk-screen"):
+    for path in (NIGHT, Path.home() / ".config/kiosk-screen", browser.API):
         path.unlink(missing_ok=True)
     run("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "1.0")
     time.sleep(2)  # WirePlumber が音量を書き残すのを待つ
@@ -2468,6 +2656,7 @@ ACTIONS = {
     "update": update,
     "step": update_step,
     "latest": latest,
+    "api": set_api,
     "clear": clear,
     "reset": reset,
     "reboot": lambda: power("reboot"),
@@ -2562,7 +2751,11 @@ def watch():
     inputs, presses, before = {}, [], None
     dark, touched = False, -AWAKE
     while True:
-        if sleeping(touched) != dark:
+        asked = ASKED.read_text() if ASKED.exists() else ""
+        if asked == "on":
+            ASKED.unlink(missing_ok=True)
+            touched = time.monotonic()
+        if (sleeping(touched) or asked == "off") != dark:
             dark = not dark
             run("swaymsg", f"output * power {'off' if dark else 'on'}")
             if not dark:  # 映像が切れている間に、テレビが自分で電源を切っていることがある
@@ -2588,6 +2781,9 @@ def watch():
                 if kind != EV_KEY or value != 1:  # 押し続けたときのくり返しは数えない
                     continue
                 touched = time.monotonic()
+                if ASKED.exists():  # API で消した画面も、キーを押したらつける
+                    ASKED.unlink(missing_ok=True)
+                    dark = True
                 now = seconds + micro / 1e6
                 presses = [t for t in presses if 0 <= now - t <= WITHIN] + [now] if key in BACK else []
                 if len(presses) == 1:
@@ -2858,11 +3054,18 @@ function site(s) {
     ["← 戻る", "", up],
     ["URL を入れる", "", () => keyboard("開くページの URL", "https://", () => site(s), save, ["www.", ".com", ".jp", "https://"])],
     ["microSD の中のページを開く", "", () => save("-")],
+    s.api !== null && ["このサイトに API を許可する", s.api ? "する" : "しない", api],
     ...s.urls.map((url, i) => [url, "", () => old(url, i + 1)]),
   ]);
   screen("開くページ", up, menu);
   note(s.urls.length ? "前に開いていたページも選べます。" : "microSD の中のページは、public_html に置いたものです。");
   menu.children[1].focus();
+
+  function api() {
+    const set = on => async () => { await ask("api", on); close(); };
+    if (s.api) sure("API の許可をやめますか？", "許可をやめる", "このサイトのページを開き直します。", () => site(s), set(false));
+    else sure("このサイトに API を許可しますか？", "許可する", ["{0}\n見られるもの: 端末の名前、温度、空き容量、つながり方、public_html のファイルの一覧\n変えられるもの: 画面のオン・オフ、音量\nWi-Fi の名前は見せません。許可すると、ページを開き直します。", s.site], () => site(s), set(true));
+  }
 
   function old(url, number) {
     const choices = list([

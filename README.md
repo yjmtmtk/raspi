@@ -205,6 +205,63 @@ kiosk url -
 - Mac でも Windows でも開ける形式 (exFAT) です。1 つのファイルが 4GB を超えてもかまいません
 - 大きさは後から変えられません。変えるときは、microSD を作り直します
 
+## ページからラズパイを使う (API)
+
+表示しているページの JavaScript から、ラズパイの情報を見たり、画面や音量を変えたりできます。`public_html` に置いたページなら、設定なしで使えます。
+
+```js
+const info = await (await fetch("/api/info")).json();
+document.title = info.name; // 例: kiosk-1a2b3c
+
+await fetch("/api/screen", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ on: false }),
+});
+```
+
+| 見る (GET) | 返るもの |
+| --- | --- |
+| `/api/info` | `name` 端末の名前、`model` 機種、`language` 画面の言語、`temperature` 温度 (℃)、`uptime` 起動してからの秒数、`storage` 空きと全体 (バイト) |
+| `/api/network` | `connected` つながっているか、`type` `"wifi"` か `"wired"`、`signal` 電波 (%)、`ssid` Wi-Fi の名前、`ip` アドレス |
+| `/api/files` | `files` `public_html` の中の一覧。`name`、`folder`、`url`、`type`、`size`、`modified`。中のフォルダーは `/api/files?path=フォルダー名` |
+| `/api/screen` | `on` 画面がついているか、`width`、`height` |
+| `/api/volume` | `level` 音量 (0〜100)、`muted` 消音中か |
+
+| 変える (POST) | 送るもの |
+| --- | --- |
+| `/api/screen` | `{"on": true}` か `{"on": false}`。消した画面は、キーを押してもつきます |
+| `/api/volume` | `{"level": 30}`、`{"muted": true}`。両方をまとめて送れます |
+
+うまくいかないときは、`{"error": "理由"}` が返ります。
+
+`public_html` に入れた写真を、順番に出す見本です。`index.html` として置きます。
+
+```html
+<!doctype html>
+<style>body { margin: 0; background: #000 } img { width: 100vw; height: 100vh; object-fit: contain }</style>
+<img>
+<script>
+  let n = 0;
+  async function next() {
+    const { files } = await (await fetch("/api/files")).json();
+    const photos = files.filter(f => f.type?.startsWith("image/"));
+    if (photos.length) document.querySelector("img").src = photos[n++ % photos.length].url;
+  }
+  next();
+  setInterval(next, 10000);
+</script>
+```
+
+### インターネットのサイトから使う
+
+最初は使えません。使わせるときは、[設定ページ](#テレビの画面で設定する)の「開くページ」で「このサイトに API を許可する」を選びます。
+
+- 使えるのは、いま開くことになっているサイトだけです。中に埋め込まれたほかのサイトからは使えません。URL を別のサイトに変えると、使えなくなります
+- 呼ぶときは `http://localhost:8080/api/info` のように、全部を書きます。サイトは `https://` で始まるものにします
+- `ssid` と `ip` は返しません
+- 同じネットワークのほかの機器からは使えません
+
 ## 向きを変える
 
 ```bash
