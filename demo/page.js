@@ -83,6 +83,7 @@ async function start(scene = $("scene").value, opened = false) {
     card: ["none", "imager", "two", "old", "locked"].includes(scene) ? scene : "ok",
     saved: scene === "again" ? { ...(saved || { ...LAST, country }) } : null,
   };
+  $("plug").hidden = true;
   home(true);
   insert(scene === "none" ? [] : scene === "two" ? ["bootfs", "bootfs 1"] : ["bootfs"], scene === "locked");
   if (opened) await later(900);
@@ -119,7 +120,7 @@ async function start(scene = $("scene").value, opened = false) {
     note: text => extra = text,
     sofar: now => { if (me === run) answers = now; },
   };
-  const plug = [() => plugIn(result), "ラズパイに挿して電源を入れる"], card = [() => start("again", true), "同じ答えで 2 枚目を作る"], over = [() => start("first"), "1 枚目からやり直す"];
+  const card = [() => start("again", true), "同じ答えで 2 枚目を作る"], over = [() => start("first"), "1 枚目からやり直す"];
   let result;
   paint("$ ");
   paint("curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/make-sd.sh | bash\n", "b");
@@ -128,10 +129,12 @@ async function start(scene = $("scene").value, opened = false) {
     saved = result.custom ? saved : result;
     answers = result;
     paint("$ ");
-    const end = () => choices("bootfs が消えました。続けて、テレビの画面も見られます。", result.custom ? [plug, over] : [plug, card, over]);
-    // URL を入れたときは、make-sd.sh が取り出す。自分のページなら、置いてから自分で取り出す
-    if (extra) choices(extra, [[async () => { await eject(); if (me === run) end(); }, "ページを置いて、bootfs を取り出す"]]);
-    else { await eject(); alive(); end(); }
+    // URL を入れたときは、make-sd.sh が取り出す。自分のページなら bootfs は残り、挿すときに取り出す
+    if (!extra) await eject();
+    alive();
+    choices(extra || "bootfs が消えました。続けて、テレビの画面も見られます。", result.custom ? [over] : [card, over]);
+    $("plug").onclick = async () => { await eject(); if (me === run) plugIn(result); };
+    $("plug").hidden = false;
   } catch (e) {
     if (!(e instanceof Stop)) throw e;
     if (me !== run) return;

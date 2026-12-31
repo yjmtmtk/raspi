@@ -41,15 +41,23 @@ select{width:100%;background:var(--deep);color:#fff;font-size:16px;padding:0 8px
 @keyframes tip{to{transform:translateY(7px)}}
 .home .win{visibility:hidden;animation:none}
 .home #dock .next{background:#ffffff4d}
+#plug{grid-area:dock;justify-self:end;align-self:end;display:flex;align-items:center;gap:10px;background:#fff;color:#1b1b1f;font-weight:800;font-size:15px;line-height:1.35;text-align:left;padding:9px 14px 9px 10px;border-radius:14px;box-shadow:0 4px 14px #0006;animation:pop .35s cubic-bezier(.2,1.5,.5,1),tip 1.2s ease-in-out .8s 6 alternate}
+#plug svg{width:112px;flex:none}
+#plug .sd{animation:slot 2.4s ease-in-out infinite}
+#plug .lit{animation:lit 2.4s step-end infinite}
+@keyframes slot{0%,15%{transform:none}45%,100%{transform:translateX(13px)}}
+@keyframes lit{0%{fill:#3a3c44}55%,100%{fill:#c4e86b}}
+@media(max-width:899px){#dock:has(~#plug:not([hidden])){display:none!important}}
 @media(max-width:699px){
 .desk{grid-template:"cards" auto "win" minmax(0,1fr) "dock" auto/minmax(0,1fr);padding:8px;gap:6px}
+.win:has(~#plug:not([hidden])){min-height:120px}
 #cards{flex-direction:row;justify-content:flex-end;min-height:30px;gap:16px}
 .card{display:flex;align-items:center;gap:6px}.card svg{width:30px;height:30px}
 .home #cards{flex-direction:column;align-items:flex-end;justify-content:flex-start;grid-row:1/3}.home .card{display:grid}.home .card svg{width:64px;height:64px}
 .home .win{display:none}
 }
 @media(max-width:699px) and (max-height:820px){.desk:not(.home) #dock{display:none}}
-@media(prefers-reduced-motion:reduce){.card,.win,#dock .tip{animation:none!important}}
+@media(prefers-reduced-motion:reduce){.card,.win,#dock .tip,#plug,#plug *{animation:none!important}}
 .win{grid-area:win;transform-origin:50% 100%;animation:open .28s ease-out;min-height:180px;background:var(--term);border-radius:12px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 6px 24px #0007}
 .bar{flex:none;height:30px;background:#33353c;display:flex;align-items:center;gap:7px;padding:0 12px;font-size:13px;color:#c9ccd4}
 .bar i{width:11px;height:11px;border-radius:50%;background:#ff5f57}.bar i+i{background:#febc2e}.bar i+i+i{background:#28c840;margin-right:auto}
@@ -113,7 +121,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
     <a id="ui"></a><a href="https://github.com/yjmtmtk/raspi-kiosk">GitHub</a>
     <p>見本なので、microSD には何も書きません。入れた文字は、保存も送信もしません。</p>
   </header>
-  <nav><a href="#mac">質問に答える</a><a href="#tv">テレビの画面</a></nav>
+  <nav><a href="#mac">Mac で準備</a><a href="#tv">テレビの画面</a></nav>
   <main id="mac-view">
   <div class="set">
     <label>Mac の言語<select id="mac">
@@ -142,6 +150,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
     <button type="button" id="imager"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="11" fill="#fff"/><path d="M15 9h13l6 6v24H15z" fill="#b5123e"/><path d="M19 12v5m4-5v5m4-5v5" stroke="#ffd3de" stroke-width="2"/><path d="M24.5 21v11m-5-5 5 5 5-5" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>Imager</button>
     <button type="button" id="terminal" class="next"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="11" fill="#17181c" stroke="#8b8f9a" stroke-width="1.5"/><path d="m12 15 8 7-8 7M24 31h11" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>ターミナル<span class="tip" id="tip">ターミナルをクリックして</span></button>
   </div>
+  <button type="button" id="plug" hidden><svg viewBox="0 0 112 52" aria-hidden="true"><g class="sd"><path d="M2 22h12l4 4v14H2z" fill="#22242b"/><path d="M5 24v4m3-4v4m3-4v4" stroke="#e8c15a" stroke-width="1.6"/></g><rect x="26" y="15" width="38" height="30" rx="3" fill="#2f8f55"/><rect x="33" y="22" width="11" height="11" rx="1" fill="#17181c"/><path d="M48 20h10M48 24h10M32 40h16" stroke="#e8c15a" stroke-width="2"/><rect x="55" y="29" width="9" height="11" fill="#c9ccd4"/><path d="M64 35h6v13h20V38" fill="none" stroke="#17181c" stroke-width="2.500"/><rect x="72" y="6" width="38" height="27" rx="3" fill="#17181c"/><rect class="lit" x="75" y="9" width="32" height="20" fill="#c4e86b"/><path d="M91 33v6m-9 0h18" stroke="#6d7079" stroke-width="3"/></svg><span><span>ラズパイに挿して</span><br><span>テレビで起動</span></span></button>
   </div>
   <section class="ans" aria-label="答える">
     <p id="hint"></p>

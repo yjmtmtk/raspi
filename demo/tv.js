@@ -15,7 +15,9 @@ const t = ja => TV.words[S.lang]?.[ja] || ja;
 
 function text(title, ...lines) {
   const ssh = S.ssh === "y" ? `ssh pi@${NAME}.local   (or ${IP})` : "";
-  put(make("pre", { id: "console", textContent: ["", "  Kiosk setup", "  -----------", "", `  ${title}`, ...lines.map(l => `  ${l}`), "", `  ${ssh}`].join("\n") }));
+  const width = (S.rotate % 180 ? 67 : 120) - 4; // 本物の fold -s と同じ所で折り返す
+  const fold = line => { const at = line.length > width ? line.lastIndexOf(" ", width - 1) + 1 || width : 0; return at ? [line.slice(0, at), ...fold(line.slice(at))] : [line]; };
+  put(make("pre", { id: "console", textContent: ["", "Kiosk setup", "-----------", "", title, ...lines, "", ssh].flatMap(fold).map(l => `  ${l}`).join("\n") }));
 }
 
 function put(node) {
@@ -25,7 +27,6 @@ function put(node) {
 }
 
 const hold = "Please do not turn off the power.";
-const cut = l => l.slice(0, 76);
 // 名前、画面、下の説明、次へ進むまでの長さ (0 ならそこで止まる)
 const STAGES = {
   on: ["導入", () => text("Starting..."), "電源を入れた直後です。導入中の画面は、どの言語を選んでも英語です。", 1800],
@@ -38,7 +39,7 @@ const STAGES = {
   offline: ["つながらないとき", () => text("[1/3] Cannot connect to the internet. Still trying...", "", "- Check the Wi-Fi name and password (write the microSD again to change them)", "- Or plug in a LAN cable", "", S.ssid ? `wlan0:connecting (getting IP configuration):${S.ssid} eth0:unavailable: ` : "wlan0:disconnected: eth0:unavailable: "),
     "Wi-Fi のパスワードが違うときなどです。LAN ケーブルを挿せば、そのまま続きます。", 0],
   failed: ["失敗したとき", () => text("Setup failed. The settings were put back.", "",
-    ...[`== Failed: [2/6] ${TV.steps[1][1]}`, `Reason: ${TV.say["パッケージを入れられませんでした。ネットワークと SD カードの空きを確かめてください"][1]}`, TV.say["設定は変えていません。"][1], TV.say["直してから、同じコマンドをもう一度実行してください。繰り返すときは、この表示をそのまま控えてください。"][1], "exit=1"].map(cut),
+    ...[`== Failed: [2/6] ${TV.steps[1][1]}`, `Reason: ${TV.say["パッケージを入れられませんでした。ネットワークと SD カードの空きを確かめてください"][1]}`, TV.say["設定は変えていません。"][1], TV.say["直してから、同じコマンドをもう一度実行してください。繰り返すときは、この表示をそのまま控えてください。"][1], "exit=1"],
     "", "Turn the power off and on to try again.", "The full log is kiosk-log.txt on the microSD."), "3 回試してだめだったときです。変えた設定は、自動で元に戻ります。", 0],
 };
 const ROUTE = ["on", "split", "net", "install", "done", "page"];
@@ -56,7 +57,7 @@ function go(name) {
   $("set").classList.add("live");
   size();
   $("room").scrollTo(0, 0);
-  $("say").textContent = u(typeof about === "function" ? about(S) : about) + (shown() !== +S.rotate && name === "on" ? u("向きの設定が効くのは導入の後なので、文字は横向きに出ます。") : "");
+  $("say").textContent = u(typeof about === "function" ? about(S) : about);
   if (name === "install") return step(0);
   draw();
   if (stay) later(stay, () => next(name));
@@ -97,13 +98,10 @@ function boot() {
 
 // 設定の値ごとに、テレビのどの辺を上にして取り付けると正しく見えるか (本物の Sway で確かめた)
 const SIDE = { 0: u("上側"), 90: u("右側"), 180: u("下側"), 270: u("左側") };
-// 導入中の文字の画面は、縦の設定でも回らない
-const shown = () => now === "page" || now === "settings" ? +S.rotate : 0;
-
 // テレビの大きさと向き。mount はテレビの取り付け方、中身は設定の分だけ回る
 function size() {
   const room = $("room"), [side, top, chin] = [10, 10, 28];
-  const tall = mount % 180 !== 0, turned = shown() % 180 !== 0;
+  const tall = mount % 180 !== 0, turned = +S.rotate % 180 !== 0;
   const [w, h] = tall ? [1080, 1920] : [1920, 1080];
   const [edgeW, edgeH] = tall ? [top + chin, side * 2] : [side * 2, top + chin];
   const stand = 22, wide = room.clientWidth - edgeW - 12, high = room.clientHeight - edgeH - stand - 12;
@@ -112,7 +110,7 @@ function size() {
   const unit = whole ? fit : big;
   Object.assign($("mount").style, { width: `${w * unit + edgeW}px`, height: `${h * unit + edgeH + stand}px` });
   Object.assign($("set").style, { width: `${1920 * unit + side * 2}px`, height: `${1080 * unit + top + chin}px`, translate: `-50% calc(-50% - ${stand / 2}px)`, rotate: `${-mount}deg` });
-  Object.assign($("tv").style, { width: `${(turned ? 1080 : 1920) * unit}px`, height: `${(turned ? 1920 : 1080) * unit}px`, rotate: `${shown()}deg` });
+  Object.assign($("tv").style, { width: `${(turned ? 1080 : 1920) * unit}px`, height: `${(turned ? 1920 : 1080) * unit}px`, rotate: `${+S.rotate}deg` });
   $("set").style.setProperty("--u", `${unit}px`);
   $("fit").style.visibility = big - fit < .01 && whole ? "hidden" : "";
   $("fit").textContent = u(whole ? "大きく見る" : "全体を見る");
@@ -122,8 +120,7 @@ function size() {
 function spin() {
   mount = (mount + 90) % 360;
   size();
-  const off = (shown() - mount + 360) % 360;
-  if (now !== "page" && now !== "settings") return tell(off ? "導入中の文字の画面は、設定に関係なく、いつもテレビの横向きに出ます。" : "導入中の文字の画面は、この置き方で正しく見えます。");
+  const off = (+S.rotate - mount + 360) % 360;
   tell(!off ? "正しく見えます。画面の向き {0} は、テレビの{1}を上にしたときの設定です。"
     : off === 180 ? "上下が逆に見えます。画面の向き {0} は、テレビの{1}を上にしたときの設定です。"
     : "横倒しに見えます。画面の向き {0} は、テレビの{1}を上にしたときの設定です。", S.rotate, SIDE[S.rotate]);
@@ -186,12 +183,12 @@ addEventListener("message", e => {
   if (what === "ready") frame.contentWindow.postMessage({ start: JSON.parse(JSON.stringify(S)) }, "*");
   if (what === "state") Object.assign(S, value);
   if (what === "volume") { S.level = value.level; S.muted = value.muted; volume(); }
-  if (what === "rotate") { S.rotate = value; size(); if (shown() !== mount) tell("画面の向きを {0} にしました。テレビの{1}が上になるように、「テレビを回す」で回すと正しく見えます。", value, SIDE[value]); }
+  if (what === "rotate") { S.rotate = value; size(); if (+S.rotate !== mount) tell("画面の向きを {0} にしました。テレビの{1}が上になるように、「テレビを回す」で回すと正しく見えます。", value, SIDE[value]); }
   if (what === "close") go("page");
   if (what === "reboot") boot();
   if (what === "off") off();
   if (what === "at") { // 選んでいるものが見えるところまで動かす
-    if (shown() !== mount) return;
+    if (+S.rotate !== mount) return;
     const room = $("room"), a = room.getBoundingClientRect(), b = $("tv").getBoundingClientRect(), dx = b.left - a.left + room.scrollLeft, dy = b.top - a.top + room.scrollTop;
     const [x, y, right, bottom] = [value[0] + dx, value[1] + dy, value[2] + dx, value[3] + dy];
     const see = (from, to, start, span) => from < start + 8 ? from - 8 : to > start + span - 8 ? Math.min(from - 8, to - span + 8) : start;

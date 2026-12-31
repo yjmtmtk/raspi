@@ -3,7 +3,7 @@ const UI = new URLSearchParams(location.search).get("ui") || (/^ja/.test(navigat
 const EN = {
   "make-sd.sh の体験": "Try raspi-kiosk",
   "見本なので、microSD には何も書きません。入れた文字は、保存も送信もしません。": "This is a demo. Nothing is written to a microSD, and nothing you type is saved or sent.",
-  "質問に答える": "Prepare the microSD", "テレビの画面": "See the TV",
+  "Mac で準備": "On your Mac", "テレビの画面": "See the TV",
   "Mac の言語": "Language of the Mac", "どんなとき": "Situation",
   "1 枚目を作る": "First card", "2 枚目を作る（前回の答えがある）": "Second card (answers are saved)", "microSD がまだ挿さっていない": "The microSD is not inserted yet",
   "Imager で Wi-Fi などを設定済み": "Wi-Fi was already set in Imager", "Mac の Wi-Fi が分からない": "The Wi-Fi of the Mac is unknown", "8GB の小さい microSD": "Small 8 GB microSD",
@@ -26,8 +26,8 @@ const EN = {
   "microSD は、まだ挿さっていません。": "The microSD is not inserted yet.", "Imager で OS を書いた microSD は、bootfs という名前で出ます。": "A microSD written with Imager appears as bootfs.",
   "本物では、microSD を挿すとひとりでに進みます。": "The real one continues by itself when you insert the microSD.", "microSD を挿す": "Insert the microSD",
   "本物では、ここで microSD に書きます。": "The real one writes to the microSD here.",
-  "ラズパイに挿して電源を入れる": "Put it in the Raspberry Pi and turn it on", "同じ答えで 2 枚目を作る": "Make a second card with the same answers", "1 枚目からやり直す": "Start over",
-  "本物の Mac では、ここで Finder に public_html のフォルダーが開きます。": "On a real Mac, Finder opens the public_html folder here.", "ページを置いて、bootfs を取り出す": "Put in your pages and eject bootfs",
+  "ラズパイに挿して": "Put it in the Pi", "テレビで起動": "and start the TV", "同じ答えで 2 枚目を作る": "Make a second card with the same answers", "1 枚目からやり直す": "Start over",
+  "本物の Mac では、ここで Finder に public_html のフォルダーが開きます。ページを置いて、bootfs を取り出します。": "On a real Mac, Finder opens the public_html folder here. Put in your pages, then eject bootfs.",
   "bootfs が消えました。続けて、テレビの画面も見られます。": "bootfs is gone. Next, see what the TV shows.", "ここで止まります。microSD には何も書いていません。": "It stops here. Nothing was written to the microSD.",
   "Raspberry Pi Imager です。先にこれで、Raspberry Pi OS Lite (64-bit) を microSD に書いておきます。": "This is Raspberry Pi Imager. Use it first to write Raspberry Pi OS Lite (64-bit) to the microSD.",
 
@@ -41,12 +41,11 @@ const EN = {
   "矢印と決定で動かします。テレビの中のボタンを直接押しても動きます。": "Move with the arrows and OK. You can also press the buttons on the TV.",
   "Wi-Fi のパスワードが違うときなどです。LAN ケーブルを挿せば、そのまま続きます。": "For example, when the Wi-Fi password is wrong. It continues if you plug in a LAN cable.",
   "3 回試してだめだったときです。変えた設定は、自動で元に戻ります。": "After three failed tries. The changes are undone automatically.",
-  "向きの設定が効くのは導入の後なので、文字は横向きに出ます。": " The rotation starts after the setup, so the text is sideways.",
   "（見本なので、ページの中身は出しません）": "(The demo does not load the page)",
   "電源が切れました。「電源」で入れ直せます。": "The power is off. Press Power to turn it on again.", "起動しています。本物も、しばらく黒い画面です。": "Starting. The real one is also black for a while.",
   "右側": "right side", "下側": "bottom", "左側": "left side", "上側": "top",
   "画面の向き {0}、テレビはふつうの置き方": "Rotation {0}, TV upright", "画面の向き {0}、テレビは{1}が上": "Rotation {0}, TV with its {1} up",
-  "導入中の文字の画面は、設定に関係なく、いつもテレビの横向きに出ます。": "The text during the setup always follows the landscape side of the TV.", "導入中の文字の画面は、この置き方で正しく見えます。": "The text during the setup looks right this way.",
+
   "上下が逆に見えます。画面の向き {0} は、テレビの{1}を上にしたときの設定です。": "It is upside down. Rotation {0} is for a TV with its {1} up.", "横倒しに見えます。画面の向き {0} は、テレビの{1}を上にしたときの設定です。": "It is sideways. Rotation {0} is for a TV with its {1} up.",
   "正しく見えます。画面の向き {0} は、テレビの{1}を上にしたときの設定です。": "It looks right. Rotation {0} is for a TV with its {1} up.",
   "導入中は、リモコンは使いません。": "The remote is not used during the setup.", "「戻る」を、2 秒以内にあと {0} 回で設定ページが開きます。": "Press Back {0} more times within 2 seconds to open the settings.",

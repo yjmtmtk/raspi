@@ -112,11 +112,14 @@ main() {
     put "$tmp/network-config" "$card/network-config"
     put "$tmp/meta-data" "$card/meta-data"
   fi
+  # 導入中の文字の画面も、選んだ向きで出す。導入が終わると、setup.sh が自分の指定に置き換える
+  sed -E "s/ fbcon=rotate:[0-3]//g; 1s/\$/ fbcon=rotate:$((ROTATE / 90))/" "$card/cmdline.txt" >"$tmp/cmdline.txt"
   if [ -n "$new" ]; then
     # resize があると、Linux がカードの全体に広がる。分けるときは外し、代わりに firstboot.sh が広げる
-    sed -E "s/ resize( |\$)/\\1/; $([ "$pages" -gt 0 ] || echo '1s/$/ resize/')" "$card/cmdline.txt" >"$tmp/cmdline.txt"
-    put "$tmp/cmdline.txt" "$card/cmdline.txt"
+    sed -E "s/ resize( |\$)/\\1/; $([ "$pages" -gt 0 ] || echo '1s/$/ resize/')" "$tmp/cmdline.txt" >"$tmp/cmdline.new"
+    mv "$tmp/cmdline.new" "$tmp/cmdline.txt"
   fi
+  put "$tmp/cmdline.txt" "$card/cmdline.txt"
   # これがあると導入が始まるので、最後に書く
   put "$tmp/vendor-data" "$card/vendor-data"
   sync
@@ -581,10 +584,8 @@ log() { echo "$(date '+%F %T') $*" >>"$LOG"; }
 # screen <heading> [line...]
 screen() {
   chvt $VT
-  printf '\033[2J\033[H\n  Kiosk setup\n  -----------\n\n  %s\n' "$1"
-  shift
-  [ $# -eq 0 ] || printf '  %s\n' "$@"
-  printf '\n  %s\n' "$(where)"
+  printf '\033[2J\033[H'
+  printf '%s\n' "" "Kiosk setup" "-----------" "" "$@" "" "$(where)" | fold -s -w $((cols - 4)) | sed 's/^/  /'
 }
 
 where() {
@@ -678,7 +679,7 @@ install() {
     if [[ $line =~ ^==\ \[([0-9]+)/([0-9]+)\]\ (.*) ]]; then
       screen "[2/3] Installing: step ${BASH_REMATCH[1]} of ${BASH_REMATCH[2]}" "" "${BASH_REMATCH[3]}" "" "Please do not turn off the power."
     elif [[ $line =~ ^(Get:|Unpacking|Setting\ up) ]]; then
-      printf '\r\033[K  %s' "${line:0:70}"
+      printf '\r\033[K  %s' "${line:0:cols - 4}"
     fi
   done < <(runuser -u "$user" -- env HOME="$home" USER="$user" LOGNAME="$user" KIOSK_FIRSTBOOT=1 KIOSK_LANG="$lang" \
     bash -c 'exec 2>&1 </dev/null; cd && curl -fsSLO "$1" && bash setup.sh "${@:2}"; echo "exit=$?"' _ "$SETUP" "$rotate" "$url")
@@ -695,6 +696,8 @@ run() {
   { read -r rotate; read -r url; read -r country; read -r pages; read -r lang; } <$DIR/settings
   user=$(getent passwd 1000 | cut -d: -f1)
   setfont Uni2-Terminus32x16 2>/dev/null
+  cols=$(stty size 2>/dev/null | cut -d ' ' -f 2) # portrait has fewer columns
+  [ "${cols:-0}" -ge 20 ] || cols=80
   screen "Starting..."
   log "start"
 
@@ -738,7 +741,7 @@ run() {
   done
 
   # 日本語の行は画面に出せないので、英数字だけの行を見せる
-  mapfile -t last < <(LC_ALL=C grep -av '[^ -~]' /run/kiosk-setup.out | grep -v '^$' | tail -n 6 | cut -c 1-76)
+  mapfile -t last < <(LC_ALL=C grep -av '[^ -~]' /run/kiosk-setup.out | grep -v '^$' | tail -n 6)
   screen "Setup failed. The settings were put back." "" "${last[@]}" "" \
     "Turn the power off and on to try again." \
     "The full log is kiosk-log.txt on the microSD."
