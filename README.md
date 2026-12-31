@@ -21,7 +21,7 @@ curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/make-sd.sh
 > **What has been tested**: preparing the microSD on a Mac, setup, Wi-Fi, USB camera, power button and landscape display, all on a real Raspberry Pi 5. TV remotes (HDMI-CEC), HDMI audio, portrait display and the Pi 4 have not been tested on real hardware yet. Automatic recovery was tested in a virtual environment.
 
 > [!NOTE]
-> **Languages**: the screens on the TV are available in English, Japanese, Korean, and Simplified and Traditional Chinese. The messages in the terminal (`make-sd.sh`, `setup.sh` and most `kiosk` commands) are in Japanese only for now. [The questions are explained below](#questions-in-make-sdsh).
+> **Languages**: the screens on the TV are available in English, Japanese, Korean, and Simplified and Traditional Chinese. So are the questions of `make-sd.sh`. The messages of `setup.sh` and most `kiosk` commands are in Japanese only for now.
 
 **Contents**: [Set up](#set-up) | [Settings on the TV](#settings-on-the-tv) | [Connect to Wi-Fi](#connect-to-wi-fi) | [Change the URL](#change-the-url) | [Show your own pages from the microSD](#show-your-own-pages-from-the-microsd) | [Use the Raspberry Pi from a page (API)](#use-the-raspberry-pi-from-a-page-api) | [Rotate the screen](#rotate-the-screen) | [Update](#update) | [Copy to more devices](#copy-to-more-devices) | [Undo](#undo) | [Troubleshooting](#troubleshooting) | [How it works](#how-it-works)
 
@@ -45,7 +45,7 @@ There are two ways.
 
    If it cannot find `bootfs`, it asks you to insert the microSD and waits. Insert the card again and it carries on
 
-   Answer [the questions](#questions-in-make-sdsh). Your answers, except the one about SSH, are saved on the Mac, so from the second card you only press Enter
+   Answer [the questions](#questions-in-make-sdsh). Your answers are saved on the Mac, so from the second card you only press Enter
 3. Put the microSD in the Raspberry Pi, connect the screen, and switch it on. The Raspberry Pi downloads the latest `setup.sh`, runs it, and becomes a kiosk in about 10 minutes. The screen shows the progress
 
 If the screen says "Cannot connect to the internet", the Wi-Fi password may be wrong. Start again from step 2.
@@ -60,19 +60,20 @@ The Wi-Fi password is kept as plain text on the microSD until the setup is finis
 
 #### Questions in make-sd.sh
 
-The questions are in Japanese for now. They come in this order. What is in `[ ]` is used if you just press Enter.
+If you just press Enter, the value in `[ ]` is used. It is what your Mac is set to, your last answer, or the standard value, in this order.
 
 | Question | Answer |
 | --- | --- |
-| 言語の番号 | Language of the screens on the TV: `1` Japanese, `2` English, `3` Korean, `4` Simplified Chinese, `5` Traditional Chinese. Enter uses the language of your Mac |
-| 表示する URL | URL to open. `-` opens [your own pages on the microSD](#show-your-own-pages-from-the-microsd) |
-| 画面の向き | Rotation: `0` landscape, `90` portrait, `270` portrait upside down |
-| Wi-Fi の名前 | Name of the Wi-Fi. The network your Mac is on is filled in. `-` for Ethernet |
-| Wi-Fi のパスワード | Password of the Wi-Fi. It is shown as you type, so that you can spot mistakes |
-| 人に渡しきる端末なら n | Do you want to log in over SSH later? Enter for yes, `n` for no. With `n`, SSH is off and no key is stored. To turn it on later, you have to make the microSD again |
-| PUBLIC_HTML の大きさ | [Size in GB of the space for your own pages](#make-room-for-large-files). `0` for none. Not asked for cards smaller than 14 GB |
+| Language | Language of the next questions and of the screens on the TV: `1` Japanese, `2` English, `3` Korean, `4` Simplified Chinese, `5` Traditional Chinese |
+| URL | URL to open. `-` opens [your own pages on the microSD](#show-your-own-pages-from-the-microsd) |
+| Rotation | `0` landscape, `90` portrait, `270` portrait upside down |
+| Wi-Fi name | The network your Mac is on is filled in. `-` for Ethernet |
+| Wi-Fi password | It is shown as you type, so that you can spot mistakes |
+| Country | Two-letter code of the country where you use the Wi-Fi. With the wrong country, it may not connect |
+| SSH | Do you want to log in later? With `n`, SSH is off and no key is stored. To turn it on later, you have to make the microSD again |
+| Size of PUBLIC_HTML | [Size in GB of the space for your own pages](#make-room-for-large-files). `0` for none. Not asked for cards smaller than 14 GB |
 
-From the second card, it shows your last answers first and asks "この設定で書きますか?" (Use these settings?). Press Enter for yes, or `n` to change them.
+From the second card, it shows your last answers after the language. If they are fine, just press Enter.
 
 ### B. Run it on the Raspberry Pi
 
@@ -125,7 +126,7 @@ It also shows the name of the device, the network, the IP address, the free spac
 
 - Your page stays open behind the settings. Press Back to return to where you were. The settings also close after 5 minutes without a key press
 - **Screen off at night**: stops the video signal. Press a key to turn the screen on for 10 minutes. It does not turn off until the clock has been set from the internet
-- **Language**: changes the settings page, the how-to page and the power menu. Sites are also told that you prefer this language, from the next time they are opened. The first language is chosen in `make-sd.sh`. If you choose nothing, it is the language of your computer
+- **Language**: changes the settings page, the how-to page and the power menu. Sites are also told that you prefer this language, from the next time they are opened. The first language is chosen in `make-sd.sh`
 - **Clear browser data**: if an old version of a page does not go away, choose **Clear cache only**. You stay logged in. Clearing everything also removes cookies, logins, and data that pages saved on the device (IndexedDB, OPFS and so on). Neither changes the URL, Wi-Fi or other settings
 - **Factory reset**: removes the URL (and the earlier ones), saved Wi-Fi networks, logins, resolution, text size, night setting and volume, and restarts. The name, language, rotation and the contents of `public_html` stay
 - If `sudo` needs a password on your device, only the update does not work here. Use `kiosk update` over SSH
