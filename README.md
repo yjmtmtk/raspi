@@ -386,7 +386,7 @@ The power button on the remote and the button on the Pi 5 work the same way.
 
 | Action | Result |
 | --- | --- |
-| Short press | Asks whether to turn off. "Cancel" is selected at first. Choose with the remote or a keyboard. The mouse and touch do not work while it asks |
+| Short press | Asks whether to turn off. "Cancel" is selected at first |
 | Up, down, left, right and OK while it asks | Choose to cancel or turn off |
 | Another short press, or Back (Esc), while it asks | Closes the question. The power stays on |
 | Nothing for 10 seconds while it asks | Closes the question. The power stays on |
