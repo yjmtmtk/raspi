@@ -12,7 +12,7 @@ const EN = {
   "使ってみる（GitHub の手順へ）": "Set up your own (guide on GitHub)",
 
   "空の microSD を、Mac に挿したところです。": "An empty microSD is in the Mac.",
-  "名前と大きさを見て、消してよい microSD なら y を選びます。": "Check the name and size. Choose y if this card can be erased.", "y 消して書く": "y erase and write",
+  "名前と大きさを見て、消してよい microSD なら y で進みます。": "Check the name and size. Go on with y if this card can be erased.", "y 消して書く": "y erase and write", "Enter だけ → n やめる": "just Enter → n stop",
   "Enter だけなら、何も消さずに終わります。": "If you just press Enter, it stops and erases nothing.",
   "本物では、ここで Mac のパスワードを打ちます。見本では何も打たずに進めます。": "The real one asks for your Mac password here. In this demo, type nothing and go on.",
   "OS を取ってきています。約 560MB です。2 枚目からは、取ってあるものを使います。": "Downloading the OS, about 560 MB. It is kept for your next card.",

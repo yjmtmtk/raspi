@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 // 質問ごとの説明と、押せる答え
 const KINDS = {
   lang: ["テレビに出る言葉も、この言語になります。", NAMES.map((name, i) => [String(i + 1), name])],
-  erase: ["名前と大きさを見て、消してよい microSD なら y を選びます。", [["y", "y 消して書く"]]],
+  erase: ["名前と大きさを見て、消してよい microSD なら y で進みます。", [["", "Enter だけ → n やめる"]], ["y", "y 消して書く"]],
   url: ["テレビに出したいページです。自分で作ったページを置くなら、そのまま Enter。", [["https://example.com/", "https://example.com/"]]],
   pages: ["自分のページや動画を置く場所の大きさです。", []],
   rotate: ["テレビを縦に置くなら、90 か 270 です。", [["90", "90 縦"], ["270", "270 縦（上下が逆）"]]],
@@ -40,7 +40,9 @@ function paint(text, tag) {
   $("out").scrollTop = $("out").scrollHeight;
 }
 
-function choices(hint, picks, enter) {
+// go は、緑のボタンで打つ答えとその名前。なければ Enter だけを打つ
+let typed = "";
+function choices(hint, picks, enter, go) {
   $("hint").textContent = u(hint);
   $("picks").replaceChildren(...picks.map(([value, label]) => Object.assign(document.createElement("button"), {
     type: "button", textContent: u(label), onclick: typeof value === "function" ? value : () => reply(value),
@@ -48,7 +50,8 @@ function choices(hint, picks, enter) {
   $("picks").scrollLeft = 0;
   $("picks").hidden = !picks.length;
   $("form").hidden = enter === undefined;
-  $("go").textContent = enter ? `Enter → ${u(enter)}` : "Enter";
+  typed = go ? go[0] : "";
+  $("go").textContent = go ? u(go[1]) : enter ? `Enter → ${u(enter)}` : "Enter";
 }
 
 function reply(text) {
@@ -102,7 +105,8 @@ async function start() {
     print: text => paint(text + "\n"),
     ask: (question, kind) => {
       paint(question);
-      choices(...KINDS[kind], question.match(/\[([^\]]*)\]: $/)?.[1] || "");
+      const [hint, picks, go] = KINDS[kind];
+      choices(hint, picks, question.match(/\[([^\]]*)\]: $/)?.[1] || "", go);
       // Mac のパスワードは、本物を打ってしまわないように、打つ欄を出さない
       $("text").hidden = kind === "mac";
       return new Promise(done => waiting = done);
@@ -140,7 +144,7 @@ async function start() {
   $("plug").hidden = false;
 }
 
-$("form").addEventListener("submit", e => { e.preventDefault(); reply($("text").value); });
+$("form").addEventListener("submit", e => { e.preventDefault(); reply($("text").value || typed); });
 $("terminal").addEventListener("click", start);
 
 // 上の 3 つの段階。#start は電源を入れるところから、#tv はできあがったところから。
