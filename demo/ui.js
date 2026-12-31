@@ -12,6 +12,7 @@ const EN = {
   "使ってみる（GitHub の手順へ）": "Set up your own (guide on GitHub)",
 
   "空の microSD を、Mac に挿したところです。": "An empty microSD is in the Mac.",
+  "この 1 行を、ターミナルに貼り付けて実行します。": "Paste this one line into Terminal and run it.", "貼り付けて Enter": "Paste and press Enter",
   "名前と大きさを見て、消してよい microSD なら y で進みます。": "Check the name and size. Go on with y if this card can be erased.", "y 消して書く": "y erase and write", "Enter だけ → n やめる": "just Enter → n stop",
   "Enter だけなら、何も消さずに終わります。": "If you just press Enter, it stops and erases nothing.",
   "本物では、ここで Mac のパスワードを打ちます。見本では何も打たずに進めます。": "The real one asks for your Mac password here. In this demo, type nothing and go on.",
@@ -29,7 +30,8 @@ const EN = {
   "Mac の設定から、自動で入ります。": "Filled in from your Mac.",
   "あとから Mac で直せるようにするかどうかです。": "Lets you log in from your Mac later.", "n 入れない": "n no", "なし": "none",
   "microSD ができました。ラズパイに挿して、テレビで起動します。": "The microSD is ready. Put it in the Raspberry Pi and start the TV.",
-  "microSD ができました。自分のページは、bootfs の public_html に置きます。いまは置かずに進めます。": "The microSD is ready. Your own pages go in public_html on bootfs. Let’s go on without any for now.",
+  "Finder で開いた所に、自分のファイルを入れるところです。見本では、何も入れずに進めます。": "This is where you put your own files in the folder that opens in Finder. In this demo, go on without any.",
+  "microSD を取り出しています。": "Ejecting the microSD.",
   "最初からやり直す": "Start over",
 
   "電源を入れたら、待つだけです。初回は 10 分ほど、2 回目からは 20〜30 秒です。ここでは早送りします。": "Switch it on and wait. The first start takes about 10 minutes, later ones 20 to 30 seconds. Here it is sped up.",

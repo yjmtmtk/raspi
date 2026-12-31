@@ -60,7 +60,7 @@ quote() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
 
 main() {
   URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY="" SSH=y PAGES=""
-  local card="" disk="" about="" age="" url="" bytes="" sum="" size pages=0 max="" new="" custom="" key="" pub zone
+  local card="" disk="" about="" age="" url="" bytes="" sum="" size pages=0 whole="" drive="" place max="" new="" custom="" key="" pub zone
 
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"; [ -z "$awake" ] || kill $awake 2>/dev/null' EXIT
@@ -75,6 +75,11 @@ main() {
   if [ -n "$new" ] && [ "${size:-0}" -ge 14 ]; then max=$((size - 8)); fi
   echo
   echo "microSD: ${card:-$disk}${size:+ (${size}GB)}"
+  if [ -z "$disk" ]; then
+    whole=$(whole_disk "$card")
+    # もう専用の領域があれば、大きさは変えられないので聞かない
+    if has_drive && [ -n "$new" ]; then pages=$(($(disk_bytes "${whole}s3") / 1000000000)) max=""; fi
+  fi
   # Imager の設定画面で決めたものがあれば、それを使う
   if [ -z "$disk" ] && grep -qE '^(users|user):' "$card/user-data" && ! grep -qF "$MARK" "$card/user-data"; then
     custom=1
@@ -110,7 +115,12 @@ main() {
 
   echo
   m "microSD に書いています..." "Writing to the microSD..." "microSD에 쓰는 중..." "正在写入 microSD..." "正在寫入 microSD..."
-  mkdir -p "$card/kiosk-setup" "$card/public_html"
+  if has_drive; then
+    [ -n "$(mounted_at "${whole}s3")" ] || diskutil mount "${whole}s3" >/dev/null 2>&1 || true
+    drive=$(mounted_at "${whole}s3")
+  fi
+  mkdir -p "$card/kiosk-setup"
+  [ -n "$drive" ] || mkdir -p "$card/public_html"
   put "$tmp/firstboot.sh" "$card/kiosk-setup/firstboot.sh"
   put "$tmp/settings" "$card/kiosk-setup/settings"
   rm -f "$card/kiosk-log.txt"
@@ -131,32 +141,38 @@ main() {
   put "$tmp/vendor-data" "$card/vendor-data"
   sync
 
+  # microSD の中のページを開くなら、ファイルを入れ終わるまで待ってから取り出す
   if [ -z "$URL" ]; then
-    # ページを置けるように、取り出さずに開いておく
-    [ "$(uname)" != Darwin ] || open "$card/public_html" || true
-    m "書き終わりました。microSD の public_html に index.html などのページを置いてください。何も置かなければ、使い方のページが出ます。" \
-      "Done. Put index.html and your other files in public_html on the microSD. If you leave it empty, a how-to page is shown." \
-      "완료했습니다. microSD의 public_html에 index.html 등의 페이지를 넣으세요. 비워 두면 사용법 페이지가 표시됩니다." \
-      "写入完成。请把 index.html 等页面放入 microSD 的 public_html。如果留空，将显示使用说明页面。" \
-      "寫入完成。請把 index.html 等頁面放入 microSD 的 public_html。如果留空，將顯示使用說明頁面。"
-    m "置いたら、取り出してから抜いてください。ページは、導入した後でも置き換えられます。" \
-      "Then eject the microSD before you remove it. You can also replace the pages later." \
-      "넣은 후 microSD를 추출한 다음 빼세요. 페이지는 설치 후에도 바꿀 수 있습니다." \
-      "放好后，请先推出 microSD 再拔出。安装后也可以更换页面。" \
-      "放好後，請先退出 microSD 再拔出。安裝後也可以更換頁面。"
-    [ "$pages" -eq 0 ] ||
+    place=PUBLIC_HTML
+    [ -n "$drive" ] || place=$(m "bootfs の public_html" "public_html in bootfs" "bootfs의 public_html" "bootfs 中的 public_html" "bootfs 中的 public_html")
+    m "書き終わりました。${place} に、ページや動画などのファイルを入れてください。" \
+      "Done. Put your files, such as pages and videos, in ${place}." \
+      "완료했습니다. ${place}에 페이지나 동영상 등의 파일을 넣으세요." \
+      "写入完成。请把页面、视频等文件放入 ${place}。" \
+      "寫入完成。請把頁面、影片等檔案放入 ${place}。"
+    m "最初に開くのは index.html です。なければ、使い方のページが出ます。" "The kiosk opens index.html. Without it, a how-to page is shown." "처음에 여는 것은 index.html입니다. 없으면 사용법 페이지가 표시됩니다." \
+      "首先打开的是 index.html。如果没有，将显示使用说明页面。" "首先開啟的是 index.html。如果沒有，將顯示使用說明頁面。"
+    [ "$pages" -eq 0 ] || [ -n "$drive" ] ||
       m "入りきらない大きいファイルは、導入が終わってから、PUBLIC_HTML というドライブに置いてください。" \
         "If large files do not fit, put them on the drive called PUBLIC_HTML after the setup." \
         "들어가지 않는 큰 파일은 설치가 끝난 후 PUBLIC_HTML 드라이브에 넣으세요." \
         "放不下的大文件，请在安装完成后放入名为 PUBLIC_HTML 的驱动器。" \
         "放不下的大檔案，請在安裝完成後放入名為 PUBLIC_HTML 的磁碟。"
-  elif [ "$(uname)" = Darwin ]; then
-    diskutil eject "$card" >/dev/null ||
-      die "$(m "取り出せませんでした。Finder で取り出してから抜いてください" \
-        "Could not eject the microSD. Eject it in Finder before you remove it" \
-        "추출하지 못했습니다. Finder에서 추출한 다음 빼세요" \
-        "无法推出。请在访达中推出后再拔出" \
-        "無法退出。請在 Finder 中退出後再拔出")"
+  fi
+  if [ "$(uname)" = Darwin ]; then
+    if [ -z "$URL" ]; then
+      open "${drive:-$card/public_html}" || true
+      wait_enter
+    fi
+    # コピーの途中などで取り出せなければ、待ってからやり直せるようにする
+    until diskutil eject "${whole:-$card}" >/dev/null 2>&1; do
+      m "取り出せませんでした。ファイルのコピーが終わるのを待ち、microSD の中のファイルを開いていれば閉じてください。" \
+        "Could not eject the microSD. Wait until the files are copied, and close any files on the microSD." \
+        "추출하지 못했습니다. 파일 복사가 끝날 때까지 기다리고, microSD의 파일을 열어 두었다면 닫으세요." \
+        "无法推出。请等待文件复制完成，并关闭 microSD 中已打开的文件。" \
+        "無法退出。請等待檔案複製完成，並關閉 microSD 中已開啟的檔案。"
+      wait_enter
+    done
     m "取り出しました。microSD を抜いて大丈夫です。" "Done. You can remove the microSD now." "추출했습니다. 이제 microSD를 빼도 됩니다." \
       "已推出，现在可以拔出 microSD。" "已退出，現在可以拔出 microSD。"
   else
@@ -183,6 +199,12 @@ main() {
   [ -n "$custom" ] || [ "$SSH" = n ] ||
     m "中に入るためのコマンドは、導入中のテレビに出ます。" "The TV shows the command to log in during the setup." "로그인 명령은 설치 중 TV에 표시됩니다." \
       "登录所需的命令会在安装时显示在电视上。" "登入所需的指令會在安裝時顯示在電視上。"
+}
+
+wait_enter() {
+  local typed
+  read -r -p "$(m "終わったら Enter を押してください。microSD を取り出します" "Press Enter when you are finished. The microSD will be ejected" "끝나면 Enter를 누르세요. microSD를 추출합니다" \
+    "完成后请按 Enter。将推出 microSD" "完成後請按 Enter。將退出 microSD"): " typed </dev/tty || exit 1
 }
 
 unused() { grep -qE ' resize( |$)' "$card/cmdline.txt" || [ -f "$card/kiosk-setup/settings" ]; }
@@ -219,7 +241,9 @@ find_card() {
     sleep 2
   done
   if [[ -f $card/user-data && -f $card/meta-data && -f $card/kernel8.img ]]; then
-    unused || used_card
+    whole=$(whole_disk "$card")
+    # 専用の領域まで作ってあるものは、もうページが入っているかもしれない
+    if ! unused || has_drive; then used_card; fi
     [ -z "$disk" ] || return 0
   else
     m "この microSD の OS には対応していません。「${OS_NAME}」の新しいものが要ります。" \
@@ -253,7 +277,7 @@ used_card() {
     [[ ! $typed =~ ^[$first-3]$ ]] || break
   done
   case "$typed" in
-    1) disk=$found card="" ;;
+    1) disk=$found card="" whole="" ;;
     3) stopped ;;
   esac
 }
@@ -394,14 +418,17 @@ capital() { printf '%s%s' "$(printf '%s' "${1:0:1}" | tr '[:lower:]' '[:upper:]'
 
 # 最新の OS を取ってきて、disk に書く。終わったら card に bootfs の場所を入れる
 write_os() {
-  local file=$CACHE/${url##*/} mb i
-  echo
-  m "OS を書くために、この Mac のパスワードを入れてください。打った文字は表示されません。" \
-    "Type the password of this Mac to write the OS. The characters are not shown." \
-    "OS를 쓰기 위해 이 Mac의 암호를 입력하세요. 입력한 글자는 표시되지 않습니다." \
-    "写入系统需要这台 Mac 的密码。输入的字符不会显示。" \
-    "寫入系統需要這台 Mac 的密碼。輸入的字元不會顯示。"
-  sudo -v || die "$(m "この Mac の管理者のパスワードが要ります" "The administrator password of this Mac is required" "이 Mac의 관리자 암호가 필요합니다" "需要这台 Mac 的管理员密码" "需要這台 Mac 的管理者密碼")"
+  local file=$CACHE/${url##*/} mb i at=0
+  # 同じターミナルで少し前に打っていれば、聞かれない
+  if ! sudo -n -v 2>/dev/null; then
+    echo
+    m "OS を書くために、この Mac のパスワードを入れてください。打った文字は表示されません。" \
+      "Type the password of this Mac to write the OS. The characters are not shown." \
+      "OS를 쓰기 위해 이 Mac의 암호를 입력하세요. 입력한 글자는 표시되지 않습니다." \
+      "写入系统需要这台 Mac 的密码。输入的字符不会显示。" \
+      "寫入系統需要這台 Mac 的密碼。輸入的字元不會顯示。"
+    sudo -v || die "$(m "この Mac の管理者のパスワードが要ります" "The administrator password of this Mac is required" "이 Mac의 관리자 암호가 필요합니다" "需要这台 Mac 的管理员密码" "需要這台 Mac 的管理者密碼")"
+  fi
   # 書き終わるまで、パスワードを聞き直さず、Mac も眠らせない
   while sleep 50; do sudo -n -v; done >/dev/null 2>&1 &
   awake=$!
@@ -433,6 +460,8 @@ write_os() {
       "OS 압축을 풀지 못했습니다. Mac에 4GB 이상의 여유 공간이 있는지 확인하고 다시 실행하세요" "无法解压系统。请确认这台 Mac 有 4GB 以上的可用空间，然后重新运行" "無法解壓縮系統。請確認這台 Mac 有 4GB 以上的可用空間，然後重新執行")"
   fi
 
+  [ "$pages" -eq 0 ] || add_drive
+
   # 待っている間に差し替えられていたら、書かない
   [ -n "$(removable_disks "$disk")" ] && [ "$(describe "$disk")" = "$about" ] ||
     die "$(m "microSD が抜かれたか、別のものに変わりました。何も消していません" "The microSD was removed or replaced. Nothing was erased" "microSD가 빠졌거나 바뀌었습니다. 아무것도 지우지 않았습니다" \
@@ -440,13 +469,18 @@ write_os() {
   diskutil unmountDisk "$disk" >/dev/null || not_written
   burn "$(m "OS を書いています" "Writing the OS" "OS를 쓰는 중" "正在写入系统" "正在寫入系統")" \
     "$(m "正しく書けたか確かめています (s で飛ばす)" "Checking what was written (s to skip)" "제대로 썼는지 확인하는 중 (s: 건너뛰기)" "正在检查写入的内容（按 s 跳过）" "正在檢查寫入的內容（按 s 跳過）")" \
-    "$(m "残りの確認を飛ばしました。" "Skipped the rest of the check." "나머지 확인을 건너뛰었습니다." "已跳过剩余的检查。" "已跳過剩餘的檢查。")" || not_written
+    "$(m "残りの確認を飛ばしました。" "Skipped the rest of the check." "나머지 확인을 건너뛰었습니다." "已跳过剩余的检查。" "已跳過剩餘的檢查。")" || not_written $?
   rm -f "$tmp/os.img"
 
   diskutil mountDisk "$disk" >/dev/null 2>&1 || true
   for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-    card=$(diskutil info "${disk}s1" 2>/dev/null | sed -n 's/^ *Mount Point: *//p')
-    [ ! -f "$card/cmdline.txt" ] || return 0
+    card=$(mounted_at "${disk}s1")
+    if [ -f "$card/cmdline.txt" ]; then
+      whole=$disk
+      # 作れなければ、ラズパイの最初の起動で作る
+      [ "$at" = 0 ] || sudo -n diskutil eraseVolume ExFAT PUBLIC_HTML "${disk}s3" >/dev/null 2>&1 || true
+      return 0
+    fi
     sleep 2
   done
   die "$(m "OS は書けましたが、bootfs が出ません。microSD を挿し直して、もう一度実行してください" "The OS was written, but bootfs did not appear. Insert the microSD again and run this again" \
@@ -458,7 +492,14 @@ no_download() {
     "无法下载系统。请检查网络，然后重新运行" "無法下載系統。請檢查網路，然後重新執行")"
 }
 
+# 3 は、書けたが、読み直すと違っていたとき
 not_written() {
+  [ "${1:-}" != 3 ] ||
+    die "$(m "書いたものを読み直すと、元の OS と違っていました。microSD が傷んでいるかもしれません。別の microSD で試してください" \
+      "What was read back differs from the OS that was written. The microSD may be damaged. Try another microSD" \
+      "쓴 내용을 다시 읽어 보니 원래 OS와 다릅니다. microSD가 손상되었을 수 있습니다. 다른 microSD로 시도하세요" \
+      "重新读取的内容与原系统不同。microSD 可能已损坏。请换一张 microSD" \
+      "重新讀取的內容與原系統不同。microSD 可能已損壞。請換一張 microSD")"
   die "$(m "microSD に書けませんでした。書き込み禁止のつまみと、システム設定の「プライバシーとセキュリティ」でターミナルに「フルディスクアクセス」があるかを確かめてください。それでもだめなら、別の microSD で試してください" \
     "Could not write to the microSD. Check the lock switch, and that Terminal has Full Disk Access in System Settings > Privacy & Security. If it still fails, try another microSD" \
     "microSD에 쓰지 못했습니다. 쓰기 금지 스위치와, 시스템 설정의 '개인정보 보호 및 보안'에서 터미널에 '전체 디스크 접근 권한'이 있는지 확인하세요. 그래도 안 되면 다른 microSD로 시도하세요" \
@@ -495,6 +536,8 @@ burn() {
     count=$(((all + block - 1) / block))
     exec 3<>"$to"
     dd if=/dev/zero of="$to" bs=$block count=1 conv=notrunc 2>/dev/null
+    # 専用の領域になる所の先頭も消す。前の中身が残っていると、そのまま開けてしまう
+    [ "$7" = 0 ] || dd if=/dev/zero of="$to" bs=$block seek="$7" count=1 conv=notrunc 2>/dev/null
     for ((at = 1; at < count; at += step)); do
       show "$4" "$at"
       copy "$at" "$step"
@@ -502,35 +545,81 @@ burn() {
     show "$4" "$count"; echo
     # 待たずにキーを見る。それまでに押されていたものは捨てる
     key() { dd bs="$1" count=1 2>/dev/null </dev/tty || true; }
-    tty=$(stty -g </dev/tty)
-    trap "stty $tty </dev/tty" EXIT
-    stty -icanon -echo min 0 time 0 </dev/tty
-    key 1000 >/dev/null
+    # macOS では、端末の設定が途中で切られて失敗することがある (EINTR)。やり直してもだめなら、飛ばせないだけにして続ける
+    terminal() {
+      for try in 1 2 3 4 5; do
+        if stty "$@" </dev/tty 2>/dev/null; then return 0; fi
+        sleep 0.2
+      done
+      return 1
+    }
+    keys=""
+    if tty=$(terminal -g); then
+      trap "terminal $tty || true" EXIT
+      if terminal -icanon -echo min 0 time 0; then keys=1; key 1000 >/dev/null; fi
+    fi
     skip=""
     for ((at = 1; at < count; at += step)); do
       show "$5" "$at"
-      case "$(key 100)" in *[sS]*) skip=1; break ;; esac
+      if [ -n "$keys" ]; then
+        case "$(key 100)" in *[sS]*) skip=1; break ;; esac
+      fi
       left=$((all - at * block)) most=$((step * block))
       [ "$left" -lt "$most" ] || left=$most
-      part "$to" "$at" "$step" "$left" | cmp -s - <(part "$from" "$at" "$step" "$left")
+      part "$to" "$at" "$step" "$left" | cmp -s - <(part "$from" "$at" "$step" "$left") || exit 3
     done
     copy 0 1
-    part "$to" 0 1 "$block" | cmp -s - <(part "$from" 0 1 "$block")
+    part "$to" 0 1 "$block" | cmp -s - <(part "$from" 0 1 "$block") || exit 3
     if [ -n "$skip" ]; then printf "\n%s\n" "$6"; else show "$5" "$count"; echo; fi
-  ' burn "$tmp/os.img" "/dev/r$disk" "$bytes" "$1" "$2" "$3" </dev/null
+  ' burn "$tmp/os.img" "/dev/r$disk" "$bytes" "$1" "$2" "$3" "$at" </dev/null
+}
+
+# 書く前の OS の区画の表に、専用の領域 (カードの最後の pages GB) を足す。at は、始まりが 4MB の何個目か
+add_drive() {
+  local all start i line=""
+  all=$(($(disk_bytes "$disk") / 512))
+  start=$(((all - pages * 1000000000 / 512) / 8192 * 8192))
+  # 3 つ目がもう使われている OS なら、何もしない
+  [ -z "$(dd if="$tmp/os.img" bs=1 skip=478 count=16 2>/dev/null | tr -d '\0' | od -An -tx1)" ] || return 0
+  for i in 0x0 0xfe 0xff 0xff 0x7 0xfe 0xff 0xff $((start)) $((start >> 8)) $((start >> 16)) $((start >> 24)) \
+    $((all - start)) $(((all - start) >> 8)) $(((all - start) >> 16)) $(((all - start) >> 24)); do
+    line=$line$(printf '\\%03o' $((i & 255)))
+  done
+  printf "$line" | dd of="$tmp/os.img" bs=1 seek=478 conv=notrunc 2>/dev/null
+  at=$((start / 8192))
 }
 
 # カードの大きさ (GB)。分からなければ何も出さない
 card_size() {
   local disk bytes=""
-  if [ "$(uname)" = Darwin ]; then
-    disk=$(diskutil info "$1" 2>/dev/null | sed -n 's/^ *Part of Whole: *//p')
-    [ -z "$disk" ] || bytes=$(diskutil info "$disk" | sed -n 's/^ *Disk Size:.*(\([0-9]*\) Bytes).*/\1/p')
-  else
-    disk=$(lsblk -no PKNAME "$(findmnt -no SOURCE "$1")" 2>/dev/null) || true
-    [ -z "$disk" ] || bytes=$(lsblk -bdno SIZE "/dev/$disk")
-  fi
+  disk=$(whole_disk "$1")
+  [ -z "$disk" ] || bytes=$(disk_bytes "$disk")
   [ -z "$bytes" ] || echo $((bytes / 1000000000))
+}
+
+# 場所か区画の名前から、それが入っているディスク (disk4 など) を調べる
+whole_disk() {
+  if [ "$(uname)" = Darwin ]; then
+    diskutil info "$1" 2>/dev/null | sed -n 's/^ *Part of Whole: *//p'
+  else
+    lsblk -no PKNAME "$(findmnt -no SOURCE "$1")" 2>/dev/null || true
+  fi
+}
+
+disk_bytes() {
+  if [ "$(uname)" = Darwin ]; then
+    diskutil info "$1" | sed -n 's/^ *Disk Size:.*(\([0-9]*\) Bytes).*/\1/p'
+  else
+    lsblk -bdno SIZE "/dev/$1"
+  fi
+}
+
+mounted_at() { diskutil info "$1" 2>/dev/null | sed -n 's/^ *Mount Point: *//p'; }
+
+# 専用の領域 (PUBLIC_HTML) が、もう microSD (whole) にあるか
+has_drive() {
+  [ "$(uname)" = Darwin ] && [ -n "$whole" ] &&
+    diskutil info "${whole}s3" 2>/dev/null | grep -qE '^ *Volume Name: +PUBLIC_HTML *$'
 }
 
 # このパソコンの言語と地域。ja-JP、zh-Hant-TW、en_US のような形
@@ -943,14 +1032,17 @@ split_card() {
   root=$(findmnt -no SOURCE /)
   disk=/dev/$(lsblk -no PKNAME "$root")
   part=${root%2}3
-  start=$((($(blockdev --getsz "$disk") - pages * 1000000000 / 512) / 8192 * 8192))
   first=$(cat "/sys/class/block/${root##*/}/start")
   if [ ! -b "$part" ]; then
+    start=$((($(blockdev --getsz "$disk") - pages * 1000000000 / 512) / 8192 * 8192))
+    # Erase what an earlier use of the card left here, so that only our own drive is kept below
+    dd if=/dev/zero of="$disk" bs=512 seek=$start count=8192 conv=notrunc,fsync
     echo "$start,+,7" | sfdisk -q --no-reread --append "$disk"
     partx -a --nr 3 "$disk"
     udevadm settle
   fi
   if [ -b "$part" ]; then
+    start=$(cat "/sys/class/block/${part##*/}/start")
     echo ",$((start - first))" | sfdisk -q --no-reread -N 2 "$disk"
   else # Without the partition, use the whole card for Linux
     echo ",+" | sfdisk -q --no-reread -N 2 "$disk"
@@ -958,7 +1050,9 @@ split_card() {
   partx -u --nr 2 "$disk"
   resize2fs "$root" || return 1
   [ -b "$part" ] || return 1
-  mkfs.exfat -q -L PUBLIC_HTML "$part" && mkdir -p $PUBLIC && mount -t exfat "$part" $PUBLIC || return 1
+  # The Mac may have made the drive already, with pages in it
+  if [ "$(blkid -p -s TYPE -o value "$part")" != exfat ]; then mkfs.exfat -q -L PUBLIC_HTML "$part" || return 1; fi
+  mkdir -p $PUBLIC && mount -t exfat "$part" $PUBLIC || return 1
   copy_pages || return 1
   sync
   echo "PARTUUID=$(blkid -s PARTUUID -o value "$part")  $PUBLIC  exfat  defaults,nofail,noatime  0  0" >>/etc/fstab
