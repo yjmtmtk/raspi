@@ -304,7 +304,17 @@ Downloads the latest version, installs it, and restarts. The URL, rotation, reso
 
 ## Copy to more devices
 
-Turn off the kiosk, take out the microSD, and copy the whole card with Raspberry Pi Imager or a similar tool. The new card must be the same size or larger.
+Turn off the kiosk, take out the microSD, and copy the whole card. The new card must be the same size or larger. Raspberry Pi Imager only writes cards and cannot read one, so use one of these:
+
+- **Copy one card at a time**: insert both cards in your computer and use "Clone drive" in [balenaEtcher](https://etcher.balena.io/)
+- **Make many cards**: read the card into a file on a Mac first. Then choose that file with "Use custom" in Raspberry Pi Imager and write as many cards as you need. Skip the "Customisation" screens if they appear
+
+To read the card into a file, insert only that card, find its number with `diskutil list`, and replace `disk4` with it in both lines below. The file is as large as the whole card.
+
+```bash
+diskutil unmountDisk disk4
+sudo dd if=/dev/rdisk4 of=~/kiosk.img bs=4m
+```
 
 When you start the copy in another Raspberry Pi, it gets its own name, like `kiosk-1a2b3c`, and new SSH keys, and restarts once by itself.
 
