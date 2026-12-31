@@ -289,7 +289,7 @@ may_erase() {
 
 # 最新の OS を取ってきて、disk に書く。終わったら card に bootfs の場所を入れる
 write_os() {
-  local cache=$HOME/Library/Caches/raspi-kiosk url bytes sum file i
+  local cache=$HOME/Library/Caches/raspi-kiosk url bytes sum file mb i
   echo
   m "OS を書くために、この Mac のパスワードを入れてください。打った文字は表示されません。" \
     "Type the password of this Mac to write the OS. The characters are not shown." \
@@ -321,6 +321,12 @@ EOF
     m "最新の OS を取ってきています..." "Downloading the latest OS..." "최신 OS를 다운로드하는 중..." "正在下载最新的系统..." "正在下載最新的系統..."
     curl -fL -C - --progress-bar -o "$file.part" "$url" || no_download
     mv "$file.part" "$file"
+    mb=$(($(wc -c <"$file") / 1000000))
+    m "取ってきた OS (${mb}MB) は、2 枚目で使えるように ~/Library/Caches/raspi-kiosk に残します。消してもかまいません。" \
+      "The downloaded OS (${mb}MB) stays in ~/Library/Caches/raspi-kiosk for your next card. You can delete it." \
+      "다운로드한 OS(${mb}MB)는 다음 카드에 쓸 수 있도록 ~/Library/Caches/raspi-kiosk에 남겨 둡니다. 삭제해도 됩니다." \
+      "下载的系统（${mb}MB）会保留在 ~/Library/Caches/raspi-kiosk 中，供下一张卡使用。可以删除。" \
+      "下載的系統（${mb}MB）會保留在 ~/Library/Caches/raspi-kiosk 中，供下一張卡使用。可以刪除。"
   fi
 
   m "OS を展開しています..." "Unpacking the OS..." "OS 압축을 푸는 중..." "正在解压系统..." "正在解壓縮系統..."

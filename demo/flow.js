@@ -106,6 +106,7 @@ async function makeSd(io, mac) {
   await io.ask("Password:", "mac");
   say("最新の OS を取ってきています...");
   await io.doing("download", at => "#".repeat(Math.round(at * .3)).padEnd(30) + ` ${at.toFixed(1)}%`);
+  say("取ってきた OS (${mb}MB) は、2 枚目で使えるように ~/Library/Caches/raspi-kiosk に残します。消してもかまいません。", { "${mb}": 555 });
   say("OS を展開しています...");
   await io.doing("expand");
   await io.doing("burn", at => `${m("OS を書いています")}... ${at}%`);
