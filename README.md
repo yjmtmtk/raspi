@@ -1,219 +1,240 @@
 # raspi-kiosk
 
-Raspberry Pi を、電源を入れるだけで決めた Web ページを全画面で開く端末（キオスク）にします。テレビやモニターにつないで使います。
+English | [日本語](README.ja.md)
 
-Mac で microSD を準備して、ラズパイに挿すだけです。
+Turn a Raspberry Pi into a kiosk: switch it on, and it opens the web page you chose in full screen. Connect it to a TV or a monitor.
+
+Prepare a microSD card on a Mac, put it in the Raspberry Pi, and you are done.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi/main/make-sd.sh | bash
+curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/make-sd.sh | bash
 ```
 
-- 落ちても固まっても、自動で開き直します
-- 横画面でも縦画面でも使えます
-- テレビのリモコンで、ページを操作できます（HDMI 連動に対応するテレビ）
-- リモコンの「戻る」を続けて 5 回押すと、設定ページが出ます。Wi-Fi、URL、画面の向きなどを、テレビの前で変えられます
-- 電源ボタンに軽く触れただけでは切れません。確認で選ぶか、長押しで切ります
-- 導入した後の操作は、`kiosk` という 1 つのコマンドにまとまっています
+- Reopens the page by itself if the browser crashes or freezes
+- Works in landscape and portrait
+- Lets you use the page with your TV remote (on TVs that support HDMI-CEC)
+- Opens a settings page when you press Back five times on the remote, so you can change the Wi-Fi, URL, rotation and more in front of the TV
+- Does not switch off at a light touch of the power button. You confirm on the screen, or hold the button
+- Puts everything you do after the setup in one command, `kiosk`
 
 > [!NOTE]
-> **確かめた範囲**: Raspberry Pi 5 の実機で、Mac での microSD の準備、導入、Wi-Fi、USB カメラ、電源ボタン、横画面の表示を確かめました。テレビのリモコン (HDMI CEC)、HDMI の音、縦画面、Pi 4 は、実機ではまだ確かめていません。自動復旧は仮想の環境で確かめました。
+> **What has been tested**: preparing the microSD on a Mac, setup, Wi-Fi, USB camera, power button and landscape display, all on a real Raspberry Pi 5. TV remotes (HDMI-CEC), HDMI audio, portrait display and the Pi 4 have not been tested on real hardware yet. Automatic recovery was tested in a virtual environment.
 
-**目次**: [導入する](#導入する)｜[テレビの画面で設定する](#テレビの画面で設定する)｜[Wi-Fi につなぐ](#wi-fi-につなぐ)｜[URL を変える](#url-を変える)｜[自分のページを microSD に置く](#自分のページを-microsd-に置く)｜[向きを変える](#向きを変える)｜[更新する](#更新する)｜[複製して台数を増やす](#複製して台数を増やす)｜[元に戻す](#元に戻す)｜[困ったとき](#困ったとき)｜[しくみ](#しくみ)
+> [!NOTE]
+> **Languages**: the screens on the TV are available in English, Japanese, Korean, and Simplified and Traditional Chinese. The messages in the terminal (`make-sd.sh`, `setup.sh` and most `kiosk` commands) are in Japanese only for now. [The questions are explained below](#questions-in-make-sdsh).
 
-## 導入する
+**Contents**: [Set up](#set-up) | [Settings on the TV](#settings-on-the-tv) | [Connect to Wi-Fi](#connect-to-wi-fi) | [Change the URL](#change-the-url) | [Show your own pages from the microSD](#show-your-own-pages-from-the-microsd) | [Use the Raspberry Pi from a page (API)](#use-the-raspberry-pi-from-a-page-api) | [Rotate the screen](#rotate-the-screen) | [Update](#update) | [Copy to more devices](#copy-to-more-devices) | [Undo](#undo) | [Troubleshooting](#troubleshooting) | [How it works](#how-it-works)
 
-**用意するもの**: Raspberry Pi 4 か 5、microSD カード、HDMI でつなぐ画面、ネットワーク（有線 LAN か Wi-Fi）
+## Set up
 
-方法は 2 つあります。
+**You need**: a Raspberry Pi 4 or 5, a microSD card, a screen with HDMI, and a network (Ethernet or Wi-Fi).
 
-- **[A. microSD を挿すだけ](#a-microsd-を挿すだけmac)**: Mac で準備します。ラズパイにログインする必要はありません
-- **[B. ラズパイで実行する](#b-ラズパイで実行する)**: Mac がないとき、すでに動いているラズパイに入れるとき
+There are two ways.
 
-### A. microSD を挿すだけ（Mac）
+- **[A. Just insert the microSD](#a-just-insert-the-microsd-mac)**: prepare the card on a Mac. You never have to log in to the Raspberry Pi
+- **[B. Run it on the Raspberry Pi](#b-run-it-on-the-raspberry-pi)**: for when you have no Mac, or the Raspberry Pi is already running
 
-1. [Raspberry Pi Imager](https://www.raspberrypi.com/software/) で、**Raspberry Pi OS Lite (64-bit)** を microSD に書き込みます。途中の「Customisation」の画面（ホスト名、ユーザー、Wi-Fi など）は、**SKIP CUSTOMISATION** を押して飛ばします。飛ばしたときは、次の手順 2 を必ず実行してください。しないと、ユーザーも Wi-Fi もないままになります
-2. microSD を Mac に挿し直します。Finder に **`bootfs`** が出たら、挿したまま、ターミナルで次を実行します
+### A. Just insert the microSD (Mac)
+
+1. Write **Raspberry Pi OS Lite (64-bit)** to the microSD with [Raspberry Pi Imager](https://www.raspberrypi.com/software/). When it shows the "Customisation" screens (hostname, user, Wi-Fi and so on), press **SKIP CUSTOMISATION**. If you skip them, you must do step 2. Otherwise the Raspberry Pi has no user and no Wi-Fi
+2. Take the microSD out of the Mac and insert it again. When **`bootfs`** appears in Finder, leave the card in and run this in Terminal
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi/main/make-sd.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/make-sd.sh | bash
    ```
 
-   `bootfs` が見つからないときは「microSD を挿してください」と出て待ちます。そのまま挿し直すと、続きに進みます
+   If it cannot find `bootfs`, it asks you to insert the microSD and waits. Insert the card again and it carries on
 
-   画面の言語、URL、向き、Wi-Fi、後から SSH で入れるようにするか、[ページを置く領域の大きさ](#大きいファイルを置けるようにする)を聞かれます。SSH のほかは Mac に保存するので、2 枚目からは Enter を押すだけです
+   Answer [the questions](#questions-in-make-sdsh). Your answers, except the one about SSH, are saved on the Mac, so from the second card you only press Enter
+3. Put the microSD in the Raspberry Pi, connect the screen, and switch it on. The Raspberry Pi downloads the latest `setup.sh`, runs it, and becomes a kiosk in about 10 minutes. The screen shows the progress
 
-   Wi-Fi の名前は、Mac がつながっているものが最初から入ります。有線 LAN なら `-` を入れます。パスワードは、打ち間違いに気づけるように、打った文字をそのまま表示します。違うパスワードを入れたときは、ラズパイの画面に「Cannot connect to the internet」と出るので、手順 2 からやり直してください
-3. microSD をラズパイに挿し、画面をつないで電源を入れます。ラズパイが最新の `setup.sh` を取ってきて実行し、10 分ほどで、ひとりでにキオスクになります。進み具合は画面に出ます
+If the screen says "Cannot connect to the internet", the Wi-Fi password may be wrong. Start again from step 2.
 
-microSD に入るのは、答えた内容と「最初の起動で `setup.sh` を取ってきて実行する」という指示だけです。前に作った microSD でも、電源を入れた時点の最新版が入ります。入れるものや設定を変えるときは、`setup.sh` だけを直します。
+The microSD holds only your answers and an instruction to download and run `setup.sh` on the first boot. Even a card you made some time ago installs the version that is the latest when you switch it on.
 
-中に入るときは `ssh pi@名前.local` です。名前は `kiosk-1a2b3c` のように 1 台ごとに自動で付き、導入中の画面と[設定ページ](#テレビの画面で設定する)に出ます。Mac の SSH の鍵で入れるので、パスワードはいりません。人に渡しきる端末では、`make-sd.sh` の質問に `n` と答えると、SSH を止めて鍵も入れません。後から入れるようにするには、microSD を作り直します。導入に失敗したときは、microSD の `kiosk-log.txt` に記録が残ります。
+To log in, use `ssh pi@name.local`. Every device gets its own name, like `kiosk-1a2b3c`. You can see it on the screen during the setup and on the [settings page](#settings-on-the-tv). You log in with the SSH key of your Mac, so there is no password. If the setup fails, look at `kiosk-log.txt` on the microSD.
 
-名前を変えるときは、中に入って `sudo raspi-config nonint do_hostname 新しい名前` を実行し、再起動します。
+To change the name, log in, run `sudo raspi-config nonint do_hostname new-name`, and restart.
 
-Wi-Fi のパスワードは、導入が終わるまで microSD に、その後も Mac の `~/.config/raspi-kiosk/settings` に、そのままの文字で残ります。
+The Wi-Fi password is kept as plain text on the microSD until the setup is finished, and in `~/.config/raspi-kiosk/settings` on the Mac after that too.
 
-### B. ラズパイで実行する
+#### Questions in make-sd.sh
 
-#### 1. microSD に OS を書き込む
+The questions are in Japanese for now. They come in this order. What is in `[ ]` is used if you just press Enter.
 
-[Raspberry Pi Imager](https://www.raspberrypi.com/software/) で、**Raspberry Pi OS Lite (64-bit)** を選びます。
+| Question | Answer |
+| --- | --- |
+| 言語の番号 | Language of the screens on the TV: `1` Japanese, `2` English, `3` Korean, `4` Simplified Chinese, `5` Traditional Chinese. Enter uses the language of your Mac |
+| 表示する URL | URL to open. `-` opens [your own pages on the microSD](#show-your-own-pages-from-the-microsd) |
+| 画面の向き | Rotation: `0` landscape, `90` portrait, `270` portrait upside down |
+| Wi-Fi の名前 | Name of the Wi-Fi. The network your Mac is on is filled in. `-` for Ethernet |
+| Wi-Fi のパスワード | Password of the Wi-Fi. It is shown as you type, so that you can spot mistakes |
+| 人に渡しきる端末なら n | Do you want to log in over SSH later? Enter for yes, `n` for no. With `n`, SSH is off and no key is stored. To turn it on later, you have to make the microSD again |
+| PUBLIC_HTML の大きさ | [Size in GB of the space for your own pages](#make-room-for-large-files). `0` for none. Not asked for cards smaller than 14 GB |
 
-書き込む前の設定で、ユーザー名とパスワード、Wi-Fi を入れ、SSH を有効にしておくと、本体にキーボードをつながずに進められます。
+From the second card, it shows your last answers first and asks "この設定で書きますか?" (Use these settings?). Press Enter for yes, or `n` to change them.
 
-#### 2. 電源を入れて、ログインする
+### B. Run it on the Raspberry Pi
 
-microSD を挿し、画面をつないで電源を入れます。別のパソコンから入るときは、次のようにします。
+#### 1. Write the OS to the microSD
+
+In [Raspberry Pi Imager](https://www.raspberrypi.com/software/), choose **Raspberry Pi OS Lite (64-bit)**.
+
+If you set the user name, password and Wi-Fi and turn on SSH before writing, you do not need a keyboard on the Raspberry Pi.
+
+#### 2. Switch it on and log in
+
+Insert the microSD, connect the screen, and switch it on. To log in from another computer:
 
 ```bash
-ssh ユーザー名@ホスト名.local
+ssh username@hostname.local
 ```
 
-本体のキーボードで進めてもかまいません。Wi-Fi をまだ設定していなければ、先に [Wi-Fi につなぎます](#wi-fi-につなぐ)。
+You can also use a keyboard on the Raspberry Pi. If the Wi-Fi is not set up yet, [connect to it](#connect-before-the-setup) first.
 
-#### 3. 導入する
+#### 3. Install
 
 ```bash
-curl -fLO https://raw.githubusercontent.com/yjmtmtk/raspi/main/setup.sh
-bash setup.sh       # 縦画面は bash setup.sh 90 (上下が逆になったら 270)
+curl -fLO https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/setup.sh
+bash setup.sh       # portrait: bash setup.sh 90 (270 if it is upside down)
 ```
 
-表示する URL を聞かれるので、入れて Enter を押します。終わるとひとりでに再起動し、そのページが全画面で開きます。
+It asks for the URL to open (表示する URL). Type it and press Enter. At the end the Raspberry Pi restarts by itself and opens the page in full screen.
 
-途中で失敗したり、SSH が切れたりしたときは、変えた設定を自動で元に戻します。もう一度同じように実行してください。
-
-> [!IMPORTANT]
-> カメラとマイクは、開いたページに確認なしで許可されます。信頼できる URL だけを設定してください。
-
-## テレビの画面で設定する
-
-リモコンの**「戻る」を 2 秒以内に 5 回**押すと、設定ページが出ます。キーボードなら Esc を 5 回か、Ctrl+Alt+S です。どのページを表示しているときでも、ネットワークにつながっていなくても開きます。
-
-矢印と決定だけで操作でき、文字は画面のキーボードで入れます。つないだキーボードでも打てます。
-
-| 項目 | できること |
-| --- | --- |
-| Wi-Fi | 見つかった Wi-Fi から選んでつなぎます。つながらなければ、元の Wi-Fi に戻ります |
-| 開くページ | URL を入れるか、前に開いていたページから選ぶか、[microSD の中のページ](#自分のページを-microsd-に置く)に切り替えます |
-| 音量 | 左右で変えます |
-| 画面 | 向き、解像度、文字の大きさ、夜に画面を消す時刻を変えます。映らなくなっても、15 秒で元に戻ります |
-| 本体 | 最新版への更新、再起動、電源オフ、ブラウザのデータを消す、出荷時の状態に戻す |
-| 言語 | 日本語、英語、韓国語、中国語（簡体字、繁体字）から選びます |
-
-端末の名前、つながっているネットワーク、IP アドレス、microSD の空き、新しい版があるかも出ます。
-
-- いつものページは裏で開いたままです。「戻る」で閉じると、そのまま続きに戻ります。5 分さわらなくても閉じます
-- **夜に画面を消す**: 映像の信号を止めます。消えている間にキーを押すと、10 分つきます。インターネットで時計が合うまでは消しません
-- **言語**: 設定ページ、使い方のページ、電源の確認の言葉が変わります。表示するサイトにも、その言語を使うと伝えます。サイトに伝わるのは、次に開いたときからです。最初の言語は `make-sd.sh` で決め、何も選ばなければパソコンと同じ言語になります
-- **ブラウザのデータを消す**: 古い表示が直らないときは「キャッシュだけ消す」を選びます。ログインは残ります。「全部消す」は、Cookie、ログイン状態、ページが端末に保存したデータ (IndexedDB、OPFS など) も消します。どちらも、URL や Wi-Fi などの設定は変えません
-- **出荷時の状態に戻す**: URL（前に開いていたものも）、登録した Wi-Fi、ページのログイン状態、画面の細かさ・文字の大きさ・夜の設定、音量を消して再起動します。名前、言語、向き、`public_html` の中身は残ります
-- `sudo` にパスワードが要る端末では、「最新版に更新する」だけは使えません。SSH で `kiosk update` を使います
+If something fails or SSH disconnects, the settings it changed are put back automatically. Run the same command again.
 
 > [!IMPORTANT]
-> 設定ページは、ほかの機器や、表示しているページからは開けません。ただし、リモコンやキーボードをさわれる人なら、だれでも開けます。
+> The page you open can use the camera and microphone without asking. Only set a URL that you trust.
 
-## 使えるコマンド
+## Settings on the TV
 
-導入した後は、SSH で入って `kiosk` を使います。`kiosk` だけを打つと、この一覧が出ます。
+Press **Back on the remote five times within 2 seconds** to open the settings page. On a keyboard, press Esc five times, or Ctrl+Alt+S. It opens over any page, even without a network.
 
-| コマンド | できること |
+You only need the arrow keys and OK. You type with an on-screen keyboard, or with a real one if it is connected.
+
+| Item | What you can do |
 | --- | --- |
-| `kiosk status` | いまの状態を見る |
-| `kiosk url` | [表示する URL を変える](#url-を変える) |
-| `kiosk wifi` | [Wi-Fi につなぐ](#wi-fi-につなぐ) |
-| `kiosk rotate 90` | [向きを変える](#向きを変える) |
-| `kiosk screen` | [画面の細かさと文字の大きさを見る、変える](#画面の大きさ) |
-| `kiosk update` | [最新版に更新する](#更新する) |
-| `kiosk undo` | [元に戻す](#元に戻す) |
+| Wi-Fi | Choose a network and connect. If it fails, the previous Wi-Fi comes back |
+| Page to show | Enter a URL, choose a page you opened before, or switch to [the pages on the microSD](#show-your-own-pages-from-the-microsd) |
+| Volume | Change it with left and right |
+| Display | Rotation, resolution, text size, and when to turn the screen off at night. If the picture disappears, it goes back after 15 seconds |
+| System | Update, restart, turn off, clear browser data, factory reset |
+| Language | English, Japanese, Korean, Simplified Chinese, Traditional Chinese |
 
-## Wi-Fi につなぐ
+It also shows the name of the device, the network, the IP address, the free space on the microSD, and whether there is a new version.
+
+- Your page stays open behind the settings. Press Back to return to where you were. The settings also close after 5 minutes without a key press
+- **Screen off at night**: stops the video signal. Press a key to turn the screen on for 10 minutes. It does not turn off until the clock has been set from the internet
+- **Language**: changes the settings page, the how-to page and the power menu. Sites are also told that you prefer this language, from the next time they are opened. The first language is chosen in `make-sd.sh`. If you choose nothing, it is the language of your computer
+- **Clear browser data**: if an old version of a page does not go away, choose **Clear cache only**. You stay logged in. Clearing everything also removes cookies, logins, and data that pages saved on the device (IndexedDB, OPFS and so on). Neither changes the URL, Wi-Fi or other settings
+- **Factory reset**: removes the URL (and the earlier ones), saved Wi-Fi networks, logins, resolution, text size, night setting and volume, and restarts. The name, language, rotation and the contents of `public_html` stay
+- If `sudo` needs a password on your device, only the update does not work here. Use `kiosk update` over SSH
+
+> [!IMPORTANT]
+> Other devices and the page being shown cannot open the settings page. But anyone who can use the remote or a keyboard can.
+
+## Commands
+
+After the setup, log in over SSH and use `kiosk`. `kiosk` alone lists the commands.
+
+| Command | What it does |
+| --- | --- |
+| `kiosk status` | Show the current state |
+| `kiosk url` | [Change the URL](#change-the-url) |
+| `kiosk wifi` | [Connect to Wi-Fi](#connect-to-wi-fi) |
+| `kiosk rotate 90` | [Rotate the screen](#rotate-the-screen) |
+| `kiosk screen` | [Show or change the resolution and text size](#screen-size) |
+| `kiosk update` | [Update to the latest version](#update) |
+| `kiosk undo` | [Undo the setup](#undo) |
+
+## Connect to Wi-Fi
 
 ```bash
 kiosk wifi
 ```
 
-見つかった Wi-Fi が並ぶので、番号を選んでパスワードを入れます。一度つなげば、次からは自動でつながります。つながらなかったときは、元の Wi-Fi に戻ります。
+Choose a network by number and enter the password. From then on it connects automatically. If it cannot connect, the previous Wi-Fi comes back.
 
-- **SSH で使うとき**: つなぎ替えると SSH が切れることがあります。続きは裏で動くので、1〜2 分待って入り直してください。結果は、もう一度 `kiosk wifi` を打つと出ます
-- **行き先の Wi-Fi を先に入れておく**: `0` を選んで名前とパスワードを入れ、「登録だけしておく」を選びます。電波が届く場所で起動すると、自動でつながります
-- **SSH で入れないとき**: 本体にキーボードをつなぎ、[メンテナンスモード](#メンテナンスモード)で同じコマンドを使います。文字の画面では日本語を出せないので、案内は英語になります
+- **Over SSH**: changing the network can disconnect SSH. The rest runs in the background, so wait a minute or two and log in again. Run `kiosk wifi` again to see the result
+- **Save a network for another place**: choose `0`, enter the name and password, and choose to save only. It connects automatically when you switch it on in range
+- **If you cannot log in over SSH**: connect a keyboard and use the same command in [maintenance mode](#maintenance-mode)
 
-### 導入する前につなぐ
+### Connect before the setup
 
-`kiosk` はまだ入っていないので、Raspberry Pi OS のコマンドを使います。
+`kiosk` is not installed yet, so use the command in Raspberry Pi OS.
 
 ```bash
 sudo nmtui
 ```
 
-「Activate a connection」から Wi-Fi を選び、パスワードを入れます。矢印キーで動かし、Enter で決定、Esc で戻ります。
+Choose the Wi-Fi in "Activate a connection" and enter the password. Move with the arrow keys, press Enter to choose and Esc to go back.
 
-**一覧に何も出ないとき**は、Wi-Fi を使う国が未設定のことがあります。次を実行してから、もう一度試してください。
+**If the list is empty**, the Wi-Fi country may not be set. Run this and try again. Replace `US` with the two-letter code of your country.
 
 ```bash
-sudo raspi-config nonint do_wifi_country JP
+sudo raspi-config nonint do_wifi_country US
 sudo nmcli radio wifi on
 ```
 
-## URL を変える
+## Change the URL
 
 ```bash
 kiosk url
 ```
 
-今の URL が出るので、新しい URL を貼り付けて Enter を押します。数秒で画面が切り替わり、再起動はいりません。
+It shows the current URL. Paste the new one and press Enter. The screen changes in a few seconds, without a restart.
 
-1 行で変えることもできます。URL は `"` で囲んでください（囲まないと、`&` の後ろが切れます）。
+You can also do it in one line. Put the URL in `"`. Without them, everything after `&` is lost.
 
 ```bash
 kiosk url "https://example.com/signage"
 ```
 
-前に開いていた URL を 5 件まで覚えていて、設定ページの「開くページ」から選び直せます。`kiosk url back` でも、1 つ前の URL に戻せます。要らないものは、設定ページの一覧から消せます。
+It remembers the last five URLs, and you can choose one on the settings page. `kiosk url back` also goes back to the previous one. You can remove URLs from the list on the settings page.
 
-## 自分のページを microSD に置く
+## Show your own pages from the microSD
 
-URL を空にすると、microSD の `public_html` フォルダーに置いたページを開きます。ネットワークがなくても表示できます。`public_html` が空のときは使い方のページが出るので、そのまま人に渡せます。
+If the URL is empty, the kiosk opens the page in the `public_html` folder on the microSD. It works without a network. While `public_html` is empty, a how-to page is shown, so you can hand the device to someone as it is.
 
-1. ラズパイの電源を切り、microSD をパソコンに挿します
-2. `PUBLIC_HTML` というドライブが見えれば、その中に `index.html` と、使う画像や動画を置きます。見えなければ、`bootfs` の中の `public_html` に置きます
-3. microSD をラズパイに戻して、電源を入れます
+1. Turn off the Raspberry Pi and insert the microSD in a computer
+2. If you see a drive called `PUBLIC_HTML`, put `index.html` and its images and videos there. If not, use `public_html` in `bootfs`
+3. Put the microSD back and switch it on
 
-ほかの URL を開いている端末を切り替えるときは、次を実行します。
+If the device opens another URL now, switch it with:
 
 ```bash
 kiosk url -
 ```
 
-- `index.html` を消すと、使い方のページに戻ります
-- `PUBLIC_HTML` がある端末では、`bootfs` の `public_html` は使いません
-- `bootfs` に置くファイルの名前は半角の英数字にします。日本語の名前のファイルは開けません。`PUBLIC_HTML` では日本語も使えます
-- `bootfs` の `kiosk_url.txt` に URL を 1 行書いても、開くページを変えられます
-- ページは `http://localhost:8080/` で開きます。ラズパイの中だけで使うもので、ほかの機器からは見えません
-- 最初の導入から使うときは、`make-sd.sh` の URL の質問に `-` と答えます
-- SSH で差し替えるときは、`sudo` を付けて `/srv/public_html`（`PUBLIC_HTML`）か `/boot/firmware/public_html`（`bootfs`）に写し、`kiosk url -` で開き直します
-- 複製した microSD には、ページも入ります
+- Delete `index.html` to get the how-to page back
+- On devices with `PUBLIC_HTML`, `public_html` in `bootfs` is not used
+- In `bootfs`, use only ASCII letters and numbers in file names. Files with other names, such as Japanese ones, cannot be opened. `PUBLIC_HTML` has no such limit
+- You can also change the page by writing one line with the URL in `kiosk_url.txt` in `bootfs`
+- Pages open at `http://localhost:8080/`. It works only inside the Raspberry Pi. Other devices cannot see it
+- To use this from the start, answer `-` when `make-sd.sh` asks for the URL
+- To replace files over SSH, copy them with `sudo` to `/srv/public_html` (`PUBLIC_HTML`) or `/boot/firmware/public_html` (`bootfs`), then reopen the page with `kiosk url -`
+- A copied microSD includes your pages too
 
-### 大きいファイルを置けるようにする
+### Make room for large files
 
-`bootfs` に置けるのは、合わせて 400MB ほどまでです。動画などを多く置くときは、`make-sd.sh` で microSD を作るときに、`PUBLIC_HTML` の大きさを GB（ギガバイト）で答えます。入れるのは数字だけです。たとえば 32GB のカードで `16` と答えると、`PUBLIC_HTML` が 16GB になり、残りの約 15GB を Linux が使います。
+`bootfs` holds about 400 MB in total. For videos and other large files, enter the size of `PUBLIC_HTML` in GB when you make the microSD with `make-sd.sh`. Type only the number. For example, if you answer `16` for a 32 GB card, `PUBLIC_HTML` gets 16 GB and Linux gets the rest, about 15 GB.
 
-| 答え (GB) | 分け方 |
+| Answer (GB) | Result |
 | --- | --- |
-| 0 | 分けません。ネットワークのページだけを開くときはこれで足ります。小さいページなら `bootfs` に置けます |
-| 1 以上 | その大きさのドライブを作り、残りを Linux が使います。Linux には 8GB 以上を残します。16GB あれば余裕があります |
+| 0 | No separate drive. This is enough if you only open pages from the network. Small pages fit in `bootfs` |
+| 1 or more | Makes a drive of that size and gives the rest to Linux. At least 8 GB is kept for Linux. 16 GB is comfortable |
 
-- ドライブは、ラズパイの最初の起動で作ります。その前に `bootfs` の `public_html` に置いたものは、自動で移します
-- Mac でも Windows でも開ける形式 (exFAT) です。1 つのファイルが 4GB を超えてもかまいません
-- 大きさは後から変えられません。変えるときは、microSD を作り直します
+- The drive is made on the first boot of the Raspberry Pi. Files you put in `public_html` in `bootfs` before that are moved automatically
+- Both Mac and Windows can open it (exFAT). A single file can be larger than 4 GB
+- You cannot change the size later. Make the microSD again instead
 
-## ページからラズパイを使う (API)
+## Use the Raspberry Pi from a page (API)
 
-表示しているページの JavaScript から、ラズパイの情報を見たり、画面や音量を変えたりできます。`public_html` に置いたページなら、設定なしで使えます。
+JavaScript on the page can read information about the Raspberry Pi and control the screen and volume. Pages in `public_html` can use it without any settings.
 
 ```js
 const info = await (await fetch("/api/info")).json();
-document.title = info.name; // 例: kiosk-1a2b3c
+document.title = info.name; // for example, kiosk-1a2b3c
 
 await fetch("/api/screen", {
   method: "POST",
@@ -222,22 +243,22 @@ await fetch("/api/screen", {
 });
 ```
 
-| 見る (GET) | 返るもの |
+| Read (GET) | Returns |
 | --- | --- |
-| `/api/info` | `name` 端末の名前、`model` 機種、`language` 画面の言語、`temperature` 温度 (℃)、`uptime` 起動してからの秒数、`storage` 空きと全体 (バイト) |
-| `/api/network` | `connected` つながっているか、`type` `"wifi"` か `"wired"`、`signal` 電波 (%)、`ssid` Wi-Fi の名前、`ip` アドレス |
-| `/api/files` | `files` `public_html` の中の一覧。`name`、`folder`、`url`、`type`、`size`、`modified`。中のフォルダーは `/api/files?path=フォルダー名` |
-| `/api/screen` | `on` 画面がついているか、`width`、`height` |
-| `/api/volume` | `level` 音量 (0〜100)、`muted` 消音中か |
+| `/api/info` | `name`, `model`, `language` of the screens, `temperature` (°C), `uptime` (seconds), `storage` free and total (bytes) |
+| `/api/network` | `connected`, `type` (`"wifi"` or `"wired"`), `signal` (%), `ssid`, `ip` |
+| `/api/files` | `files`: what is in `public_html`, with `name`, `folder`, `url`, `type`, `size`, `modified`. For a folder inside it, `/api/files?path=folder` |
+| `/api/screen` | `on`, `width`, `height` |
+| `/api/volume` | `level` (0 to 100), `muted` |
 
-| 変える (POST) | 送るもの |
+| Change (POST) | Send |
 | --- | --- |
-| `/api/screen` | `{"on": true}` か `{"on": false}`。消した画面は、キーを押してもつきます |
-| `/api/volume` | `{"level": 30}`、`{"muted": true}`。両方をまとめて送れます |
+| `/api/screen` | `{"on": true}` or `{"on": false}`. Any key also turns the screen back on |
+| `/api/volume` | `{"level": 30}`, `{"muted": true}`, or both together |
 
-うまくいかないときは、`{"error": "理由"}` が返ります。
+If something goes wrong, it returns `{"error": "reason"}`.
 
-`public_html` に入れた写真を、順番に出す見本です。`index.html` として置きます。
+This example shows the photos in `public_html` one after another. Save it as `index.html`.
 
 ```html
 <!doctype html>
@@ -255,151 +276,142 @@ await fetch("/api/screen", {
 </script>
 ```
 
-### インターネットのサイトから使う
+### From a site on the internet
 
-最初は使えません。使わせるときは、[設定ページ](#テレビの画面で設定する)の「開くページ」で「このサイトに API を許可する」を選びます。
+This is off at first. To turn it on, choose **Allow this site to use the API** under **Page to show** on the [settings page](#settings-on-the-tv).
 
-- 使えるのは、いま開くことになっているサイトだけです。中に埋め込まれたほかのサイトからは使えません。URL を別のサイトに変えると、使えなくなります
-- 呼ぶときは `http://localhost:8080/api/info` のように、全部を書きます。サイトは `https://` で始まるものにします
-- `ssid` と `ip` は返しません
-- 同じネットワークのほかの機器からは使えません
+- Only the site that the kiosk is set to open can use it. Other sites embedded in it cannot. If you change the URL to another site, it is off again
+- Use the full address, such as `http://localhost:8080/api/info`. The site must start with `https://`
+- `ssid` and `ip` are not returned
+- Other devices on the same network cannot use it
 
-## 向きを変える
+## Rotate the screen
 
 ```bash
-kiosk rotate 90     # 0 = 横 / 90 = 縦 / 180 = 横で上下が逆 / 270 = 縦で上下が逆
+kiosk rotate 90     # 0 = landscape / 90 = portrait / 180 = landscape upside down / 270 = portrait upside down
 ```
 
-## 更新する
+## Update
 
 ```bash
 kiosk update
 ```
 
-最新版を取ってきて入れ直し、再起動します。URL、向き、画面の細かさと、ログインなどページが端末に保存した内容は引き継ぎます。すでに最新なら、何もしません。新しい版があるかを見るだけなら `kiosk update check` です。
+Downloads the latest version, installs it, and restarts. The URL, rotation, resolution, and what pages saved on the device, such as logins, are kept. If you already have the latest version, nothing happens. `kiosk update check` only tells you whether there is a new version.
 
-## 複製して台数を増やす
+## Copy to more devices
 
-キオスクにした microSD を、電源を切ってから抜き、Raspberry Pi Imager などでそのまま複製します。複製先の microSD は、元と同じか、それより大きい容量が必要です。
+Turn off the kiosk, take out the microSD, and copy the whole card with Raspberry Pi Imager or a similar tool. The new card must be the same size or larger.
 
-複製した microSD を別のラズパイに挿すと、起動したときに `kiosk-1a2b3c` のようなその端末だけの名前と、新しい SSH の鍵に替えて、1 回だけ自動で再起動します。
+When you start the copy in another Raspberry Pi, it gets its own name, like `kiosk-1a2b3c`, and new SSH keys, and restarts once by itself.
 
-- 自分で付けた名前は変えません。複製の元にする端末は、自動の名前のままにしてください
-- 挿し替えるたびに鍵が新しくなります。前につないだことのある名前で、SSH が「REMOTE HOST IDENTIFICATION HAS CHANGED」と出して止まったら、Mac で `ssh-keygen -R 名前.local` を実行します
+- A name you gave yourself does not change. Leave the automatic name on the device you copy from
+- The keys are new each time the card moves to another Raspberry Pi. If SSH stops with "REMOTE HOST IDENTIFICATION HAS CHANGED", run `ssh-keygen -R name.local` on your Mac
 
 > [!IMPORTANT]
-> Wi-Fi のパスワード、URL、`public_html`、ページのログイン状態は、複製したすべてに入ります。端末ごとに URL を分けるときは、起動した後に 1 台ずつ `kiosk url` で変えます。
+> Every copy contains the Wi-Fi password, the URL, `public_html` and the logins of the pages. To use a different URL on each device, start them and change it one by one with `kiosk url`.
 
-## 元に戻す
+## Undo
 
 ```bash
 kiosk undo
 ```
 
-何度更新していても、最初に導入する前の状態に戻ります。入れたパッケージとフォント、`public_html` に置いたページ、キオスクで使っていたログイン情報（`~/.config/kiosk-chromium`）は残ります。
+Goes back to the state before the first setup, no matter how many times you updated. The installed packages and fonts, your pages in `public_html`, and the logins used by the kiosk (`~/.config/kiosk-chromium`) stay.
 
-## 困ったとき
+## Troubleshooting
 
-| 症状 | すること |
+| Problem | What to do |
 |---|---|
-| 状態を知りたい | `kiosk status` で、機種、温度、電源、映像、カメラ、最近の記録が出ます |
-| 通話の映像や音が乱れる | `kiosk status` の「UDP あふれ」が通話の後に増えていれば、端末の読み取りが間に合っていません。0 のままなら、回線を疑います |
-| カメラが映らない | `kiosk status` の「カメラ」に名前が出なければ、ラズパイがカメラを見つけられていません。USB の口に直接、奥まで挿し直すか、データ通信用のケーブルに替えます |
-| ページが何度も開き直される | `journalctl -b -t kiosk` で、理由を見ます |
-| 真っ暗、またはページが出ない | ネットワークと URL を確かめます。つながりしだい、自動で表示します |
-| 縦画面の上下が逆 | `kiosk rotate 270`（270 で逆なら `90`） |
-| リモコンが効かない | テレビの設定で「HDMI 連動」（ビエラリンク、ブラビアリンク、レグザリンクなど）をオンにします |
-| Wi-Fi を替えたい | [設定ページ](#テレビの画面で設定する)か、[`kiosk wifi`](#wi-fi-につなぐ) を使います |
+| You want to see the state | `kiosk status` shows the model, temperature, power, video, camera and recent logs |
+| Video or audio breaks up in a call | If the UDP overflow count (UDP あふれ) in `kiosk status` goes up after a call, the device cannot keep up. If it stays 0, suspect the network |
+| The camera does not work | If no name is shown under the camera (カメラ) in `kiosk status`, the Raspberry Pi cannot find it. Plug it directly and fully into a USB port, or use a cable that carries data |
+| The page keeps reopening | See the reason with `journalctl -b -t kiosk` |
+| The screen is black, or no page appears | Check the network and the URL. The page appears as soon as it can connect |
+| Portrait is upside down | `kiosk rotate 270` (if you already use 270, `90`) |
+| The remote does not work | Turn on HDMI-CEC in the settings of the TV. Makers use their own names, such as Anynet+, BRAVIA Sync, SimpLink or VIERA Link |
+| You want to change the Wi-Fi | Use the [settings page](#settings-on-the-tv) or [`kiosk wifi`](#connect-to-wi-fi) |
 
-SSH で入れば、キオスクを動かしたまま、どのコマンドも使えます。
+Over SSH you can use every command while the kiosk is running.
 
-### メンテナンスモード
+### Maintenance mode
 
-SSH で入れないときに、本体でコマンド画面を開く方法です。
+This opens a command line on the Raspberry Pi itself, for when you cannot log in over SSH.
 
-1. キーボードをつないで、電源を入れる
-2. そのまま、文字の画面に変わるまで **Esc を押し続ける**
-3. 用が済んだら、`exit` でいつもの画面に戻る
+1. Connect a keyboard and switch on the Raspberry Pi
+2. **Hold Esc** until the text screen appears
+3. When you are done, type `exit` to return to the kiosk
 
-起動の途中から押し始めてもかまいません。効かないときは、一度離して押し直してください。受け付けるのは、キオスクが始まってから 20 秒の間です。
+You can start holding the key while it is still starting. If it does not work, let go once and press again. It is accepted for 20 seconds after the kiosk starts.
 
-## しくみ
+## How it works
 
-- **見張り**: ブラウザが落ちたとき、1〜2 分返事がないとき、つながらない画面のままのときに、開き直します
-- **起動**: Pi 5 では、再起動からおよそ 21 秒でページが出ます。早くするために、自動ログイン前の待ちをなくし、ブラウザを先に読み込み、最初の設定用の cloud-init を導入後に止めます。サイトが返事をするまで最大 60 秒待ち、だめなら先に開いて、つながりしだい表示します
-- **リモコン (HDMI CEC)**: 上下左右、決定 (Enter)、戻る (Esc) をページに届けます
-- **音**: はじめてつないだスピーカーやテレビは、最大の音量から始めます。キーボードやリモコンの音量キーで 5% ずつ変わり、いまの大きさが画面の下に 1.5 秒出ます（消音中は灰色）。変えた音量は次の起動でも同じで、消音は起動すると解けます
-- **電源ボタン**: 短く押すと確認を出し、長押しで電源を切ります。詳しくは「[電源ボタン](#電源ボタン)」へ
-- **映像**: 2 つある HDMI のどちらでも、ページからはいつも 1920×1080 に見えるように、画面の大きさに合わせます。詳しくは「[画面の大きさ](#画面の大きさ)」へ
-- **Wi-Fi**: 通信の遅れや途切れのもとになる省電力を切ります
-- **文字**: 日本語、韓国語、中国語は [Noto CJK](https://github.com/notofonts/noto-cjk) で、言語ごとの字の形で、細字から極太まで出ます。絵文字はカラーです
-- **`?ip=`**: 開く URL に、端末の IP アドレスを `?ip=` で付けます。`#` があれば、その前に付けます
+- **Watchdog**: reopens the browser when it crashes, does not respond for 1 to 2 minutes, or stays on a connection error
+- **Startup**: on a Pi 5, the page appears about 21 seconds after a restart. To save time, it skips the wait before the automatic login, loads the browser early, and turns off cloud-init after the setup. It waits up to 60 seconds for the site to respond. After that it opens anyway and shows the page as soon as it can connect
+- **Remote (HDMI-CEC)**: sends up, down, left, right, OK (Enter) and Back (Esc) to the page
+- **Sound**: a speaker or TV starts at full volume the first time it is connected. The volume keys on a keyboard or remote change it in steps of 5%, and the level is shown at the bottom of the screen for 1.5 seconds (gray while muted). The volume is kept after a restart. Mute is not
+- **Power button**: a short press asks first, a long press turns the power off. See [Power button](#power-button)
+- **Video**: on either HDMI port, the page always sees 1920×1080, fitted to the screen. See [Screen size](#screen-size)
+- **Wi-Fi**: power saving is off, because it causes delays and dropouts
+- **Fonts**: Japanese, Korean and Chinese use [Noto CJK](https://github.com/notofonts/noto-cjk), with the right shapes for each language, from thin to black. Emoji are in color
+- **`?ip=`**: the IP address of the device is added to the URL as `?ip=`. If there is a `#`, it goes before it
 
-### 画面の大きさ
+### Screen size
 
-ページからは、どの画面でも 1920×1080（縦なら 1080×1920）に見えます。ページは 1920×1080 で作れば、画面ごとに作り分けなくて済みます。
+On any screen, the page sees 1920×1080 (1080×1920 in portrait). Design your page for 1920×1080, and you do not need a version for each screen.
 
-| 画面 | 出し方 |
+| Screen | How it is shown |
 | --- | --- |
-| フル HD を出せる（4K の画面も含む） | フル HD で、そのまま出します |
-| フル HD を出せない（1280×720 など） | その画面の大きさに縮めて、全体を収めます |
-| 縦横の比が 16:9 でない | 1920×1080 が必ず収まる倍率にします。余った分だけ、ページが縦か横に広く見えます |
+| Supports Full HD (including 4K screens) | Shown in Full HD as it is |
+| Does not support Full HD (such as 1280×720) | Scaled down so that everything fits |
+| Not 16:9 | Scaled so that 1920×1080 always fits. The page sees some extra width or height |
 
-画面をつなぎ替えても、自動で合わせ直します。
+If you connect another screen, it adjusts automatically.
 
-文字や写真が中心のページを、4K の画面に細かく出したいときは、その端末で次を実行します。ページから見える大きさは 1920×1080 のままで、2 倍の細かさになります。処理が重くなるので、映像の通話や再生には標準の `fhd` が向きます。
+To show text and photos in more detail on a 4K screen, run this on the device. The page still sees 1920×1080, but with twice the detail. It takes more processing, so the standard `fhd` is better for video calls and playback.
 
 ```bash
-kiosk screen 4k    # 4K の細かさで出す。4K でない画面では fhd と同じ
-kiosk screen fhd   # 標準に戻す
-kiosk screen zoom 125    # 文字や絵を 125% の大きさにする (標準は 100)。その分、ページに入る量は減る
-kiosk screen       # いまの画面の大きさと倍率を見る
+kiosk screen 4k          # show in 4K detail. Same as fhd on a screen that is not 4K
+kiosk screen fhd         # back to standard
+kiosk screen zoom 125    # make text and images 125% (standard is 100). Less fits on the page
+kiosk screen             # show the current size and scale
 ```
 
-選んだ内容は、更新や向きの変更をしても残ります。
+Your choice is kept after updates and rotation changes.
 
-### 電源ボタン
+### Power button
 
-リモコンの電源ボタンも、Pi 5 本体のボタンも、同じ動きです。
+The power button on the remote and the button on the Pi 5 work the same way.
 
-| 操作 | 動き |
+| Action | Result |
 | --- | --- |
-| 短く押す | 「電源を切りますか？」と出ます。最初に選ばれているのは「やめる」です |
-| 確認が出ているときに、上下左右と決定 | 「やめる」か「電源を切る」を選びます |
-| 確認が出ているときに、もう一度短く押すか、戻る (Esc) | 確認を閉じます。電源は切れません |
-| 確認が出たまま、10 秒何も押さない | 確認を閉じます。電源は切れません |
-| 1.5 秒押し続ける | 確認なしで電源を切ります。確認が出ているときも同じです |
+| Short press | Asks whether to turn off. "Cancel" is selected at first |
+| Up, down, left, right and OK while it asks | Choose to cancel or turn off |
+| Another short press, or Back (Esc), while it asks | Closes the question. The power stays on |
+| Nothing for 10 seconds while it asks | Closes the question. The power stays on |
+| Hold for 1.5 seconds | Turns the power off without asking, also while it asks |
 
-Pi 5 本体のボタンは、5 秒ほど押し続けると、終了の処理を待たずに強制的に電源が切れます。「指を離してください」と出たら離してください。
+If you hold the button on the Pi 5 for about 5 seconds, the power is cut without a proper shutdown. Let go when the screen tells you to.
 
-### キーボード
+### Keyboard
 
-つないだキーボードの操作で、表示が壊れないようにしています。キーはこれまでどおりページに届くので、ページが自分で決めたショートカットも使えます。
+Keys on a connected keyboard cannot break the display. They still reach the page, so shortcuts made by the page work.
 
-| 操作 | 動き |
+| Keys | Result |
 | --- | --- |
-| 文字、矢印、Enter、Esc、Tab、戻る | そのまま使えます |
-| 音量の上げ下げ、消音 | ラズパイの音量が変わります。ページには届きません |
-| コピー、貼り付け、切り取り、全選択、取り消し（Ctrl+C、V、X、A、Z、Y） | そのまま使えます |
-| Ctrl+W、Ctrl+T、Ctrl+R、Ctrl+P、F5、F11、F12、Alt+← など、ブラウザのショートカット | ページには届き、ブラウザは反応しません |
-| メニューキー、右クリック | ページには届き、ブラウザのメニューは出ません |
-| Ctrl+Alt+F2 など、文字の画面への切り替え | 切り替わりません |
-| スリープや再起動のキー | 反応しません |
-| 電源のキー | [電源ボタン](#電源ボタン)と同じです |
+| Letters, arrows, Enter, Esc, Tab, Back | Work as usual |
+| Volume up, down, mute | Change the volume of the Raspberry Pi. They do not reach the page |
+| Copy, paste, cut, select all, undo, redo (Ctrl+C, V, X, A, Z, Y) | Work as usual |
+| Browser shortcuts such as Ctrl+W, Ctrl+T, Ctrl+R, Ctrl+P, F5, F11, F12, Alt+← | Reach the page. The browser ignores them |
+| Menu key, right click | Reach the page. The browser menu does not open |
+| Switching to a text console, such as Ctrl+Alt+F2 | Does nothing |
+| Sleep and restart keys | Do nothing |
+| Power key | Same as the [power button](#power-button) |
 
-次のものは止めません。人が自由に触れる場所に置くときは、キーボードをつながないか、USB の口をふさいでください。
+The following are not blocked. In a place where anyone can touch the device, do not connect a keyboard, or cover the USB ports.
 
-- 「戻る」や Esc の 5 回押しで出る[設定ページ](#テレビの画面で設定する)
-- 起動中の Esc の長押しで入る[メンテナンスモード](#メンテナンスモード)
-- 電源やケーブルを抜くこと
-- Alt+SysRq を使う、Linux の緊急用のキー操作
-- ページが開き始めた直後の 1 秒ほどと、ページを開けずにエラーが出ている間の、ブラウザのショートカット
-
-### Pi 4 と Pi 5 の違い
-
-設定は同じです。Pi 4 でビデオ通話に使うときは、送る映像の解像度を控えめにし、ヒートシンクかファンを付けることをすすめます。
-
-| | Pi 4 | Pi 5 |
-|---|---|---|
-| H.264 の再生 | 専用の回路 | CPU |
-| 送る映像の圧縮 | CPU | CPU（Pi 4 より速い） |
+- The [settings page](#settings-on-the-tv), opened with five presses of Back or Esc
+- [Maintenance mode](#maintenance-mode), opened by holding Esc during startup
+- Pulling out the power or other cables
+- The emergency keys of Linux (Alt+SysRq)
+- The first second or so after a page starts to open, and while an error is shown because the page could not be opened

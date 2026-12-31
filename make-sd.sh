@@ -5,7 +5,7 @@
 #   1. Raspberry Pi Imager で「Raspberry Pi OS Lite (64-bit)」を microSD に書く
 #   2. microSD を Mac に挿したまま、これを実行する
 #
-#      curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi/main/make-sd.sh | bash
+#      curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/make-sd.sh | bash
 #
 # microSD に書くのは、答えた内容と、ラズパイの最初の起動で最新の setup.sh を取ってきて実行する
 # 指示だけ。何を入れてどう設定するかは、すべて setup.sh にある。
@@ -390,7 +390,7 @@ write_firstboot() {
 #!/bin/bash
 # Downloads the latest setup.sh on first boot, runs it, and shows the progress on the TV.
 
-SETUP=https://raw.githubusercontent.com/yjmtmtk/raspi/main/setup.sh
+SETUP=https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/setup.sh
 DIR=/boot/firmware/kiosk-setup
 LOG=/boot/firmware/kiosk-log.txt
 UNIT=/etc/systemd/system/kiosk-firstboot.service
