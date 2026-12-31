@@ -47,7 +47,7 @@ FILES=(
   /etc/systemd/logind.conf.d/50-kiosk.conf
   /etc/sudoers.d/kiosk
   /usr/local/bin/kiosk
-  "$LIB"/{browser,tv,status,power,maintenance,url,screen,volume,wifi,identity,settings,settings.html,system,welcome.html,words}
+  "$LIB"/{browser,tv,status,power,maintenance,url,screen,volume,wifi,identity,settings,settings.html,system,welcome.html,words,say}
   "$SETUP"
   "$HOME/.config/sway/config"
   "$HOME/.config/kiosk-screen"
@@ -61,17 +61,41 @@ FILES=(
 
 STEP=0
 STEPS=6
-STEP_NAME="準備"
+STEP_NAME=""
 REASON="" # die で伝えた理由
 FAILED="" # 理由を伝えられずに失敗した命令
 CHANGED="" # 控えを取り、設定を変え始めたら 1
 KEEPALIVE=""
 
-# step 名前 [英語の名前]: 最初の起動での導入 (make-sd.sh) は、日本語を出せない文字画面に出すので英語にする
+LANGS=(ja en ko zh-Hans zh-Hant)
+NAMES=(日本語 English 한국어 简体中文 繁體中文)
+
+# 端末に出す言葉の決まり。kiosk の各コマンドも同じものを使う (write_say)
+# L に、いまの言語の番号 (LANGS の何番目か) を入れる
+pick_language() {
+  local uid=${SUDO_UID:-$UID} lang=${KIOSK_LANG:-}
+  [ "$uid" != 0 ] || uid=1000 # サービスとして動くとき
+  if plain_console; then
+    lang=en
+  elif [ -z "$lang" ]; then
+    lang=$(cat "$(getent passwd "$uid" | cut -d: -f6)/.config/kiosk-lang" 2>/dev/null) || lang=${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}
+  fi
+  case "$lang" in
+    ja*) L=0 ;;
+    ko*) L=2 ;;
+    zh-Hant* | zh[-_]TW* | zh[-_]HK* | zh[-_]MO*) L=4 ;;
+    zh*) L=3 ;;
+    *) L=1 ;;
+  esac
+}
+# 本体の文字だけの画面。日本語などの字を出せないので、いつも英語にする
+plain_console() { [ -n "${KIOSK_FIRSTBOOT:-}" ] || { [ "${TERM:-}" = linux ] && [ -t 2 ]; }; }
+# m 日本語 英語 韓国語 簡体字 繁体字: いまの言語の文を出す
+m() { shift "$L"; printf '%s\n' "$1"; }
+
 step() {
   STEP=$((STEP + 1))
-  STEP_NAME=${KIOSK_FIRSTBOOT:+${2:-}}
-  STEP_NAME=${STEP_NAME:-$1}
+  STEP_NAME=$1
   printf '\n== [%d/%d] %s\n' "$STEP" "$STEPS" "$STEP_NAME"
 }
 die() { REASON=$1; exit 1; }
@@ -80,26 +104,28 @@ exists() { sudo test -e "$1" || sudo test -L "$1"; }
 
 # 途中までしかダウンロードできなかったときに半端に動かないよう、全体を関数に入れる
 main() {
-  trap 'FAILED="$LINENO 行目: $BASH_COMMAND"' ERR
-  trap 'die "中断されました"' INT TERM HUP
+  pick_language
+  STEP_NAME="$(m "準備" "Starting" "준비" "准备" "準備")"
+  trap 'FAILED="$LINENO: $BASH_COMMAND"' ERR
+  trap 'die "$(m "中断されました" "Interrupted" "중단되었습니다" "已中断" "已中斷")"' INT TERM HUP
   trap 'finish $?' EXIT
 
-  [ "$(id -u)" -ne 0 ] || die "sudo を付けずに、ふだんのユーザーで実行してください"
-  [ -f "$CMDLINE" ] || die "$CMDLINE がありません。Raspberry Pi OS (Trixie) で実行してください"
+  [ "$(id -u)" -ne 0 ] || die "$(m "sudo を付けずに、ふだんのユーザーで実行してください" "Run it as your normal user, without sudo" "sudo 없이 평소 사용자로 실행하세요" "请不要加 sudo，用平时的用户运行" "請不要加 sudo，用平時的使用者執行")"
+  [ -f "$CMDLINE" ] || die "$(m "$CMDLINE がありません。Raspberry Pi OS (Trixie) で実行してください" "$CMDLINE is missing. Run it on Raspberry Pi OS (Trixie)" "$CMDLINE 파일이 없습니다. Raspberry Pi OS (Trixie)에서 실행하세요" "找不到 $CMDLINE。请在 Raspberry Pi OS (Trixie) 上运行" "找不到 $CMDLINE。請在 Raspberry Pi OS (Trixie) 上執行")"
   exec 8<"${CMDLINE%/*}"
-  flock -n 8 || die "別の導入か更新が動いています。終わるのを待ってから実行してください"
-  sudo true || die "sudo を使えるユーザーで実行してください"
+  flock -n 8 || die "$(m "別の導入か更新が動いています。終わるのを待ってから実行してください" "Another setup or update is running. Wait until it finishes" "다른 설치나 업데이트가 진행 중입니다. 끝난 후 다시 하세요" "另一个安装或更新正在进行，请等待完成" "另一個安裝或更新正在進行，請等待完成")"
+  sudo true || die "$(m "sudo を使えるユーザーで実行してください" "Run it as a user who can use sudo" "sudo를 쓸 수 있는 사용자로 실행하세요" "请用可以使用 sudo 的用户运行" "請用可以使用 sudo 的使用者執行")"
   # 時間がかかっても、途中でパスワードを聞き直されないようにする
   while sleep 60 && kill -0 $$; do sudo -n true; done >/dev/null 2>&1 8<&- &
   KEEPALIVE=$!
 
   local owner
   owner=$(sudo cat "$BEFORE/home" 2>/dev/null || true)
-  [ -z "$owner" ] || [ "$owner" = "$HOME" ] || die "前回と同じユーザー (ホームが $owner) で実行してください"
+  [ -z "$owner" ] || [ "$owner" = "$HOME" ] || die "$(m "前回と同じユーザー (ホームが $owner) で実行してください" "Run it as the same user as before (home: $owner)" "지난번과 같은 사용자(홈: $owner)로 실행하세요" "请用和上次相同的用户（主目录为 $owner）运行" "請用和上次相同的使用者（家目錄為 $owner）執行")"
 
   if exists "$RUN"; then
     CHANGED=1
-    echo "前回が途中で止まっていたので、その前の状態に戻してから始めます"
+    m "前回が途中で止まっていたので、その前の状態に戻してから始めます" "The last run stopped halfway. Putting the settings back first" "지난번 실행이 도중에 멈췄으므로, 그 전 상태로 되돌린 후 시작합니다" "上次运行中途停止，先恢复到之前的状态再开始" "上次執行中途停止，先恢復到之前的狀態再開始"
     restore "$RUN"
     sudo rm -rf "$RUN"
     CHANGED=""
@@ -119,60 +145,79 @@ current_rotate() {
   echo "${now:-0}"
 }
 
+# これからの表示と、テレビの画面の言語。画面の言語は、後から設定ページで変えられる
+choose_language() {
+  local typed i line=""
+  ! plain_console || NAMES=(Japanese English Korean "Simplified Chinese" "Traditional Chinese")
+  for i in 0 1 2 3 4; do line="$line  $((i + 1)) ${NAMES[i]}"; done
+  echo "Language:$line"
+  while :; do
+    typed=""
+    read -r -p "1-5 [$((L + 1)) ${NAMES[L]}]: " typed </dev/tty || true
+    typed=${typed:-$((L + 1))}
+    [[ ! $typed =~ ^[1-5]$ ]] || break
+  done
+  KIOSK_LANG=${LANGS[typed - 1]}
+  pick_language
+}
+
 setup() {
   local rotate=${1:-$(current_rotate)} url=${2:-} kernel_rotate model self free
 
+  # Enter だけなら [ ] に出ている値になる。make-sd.sh の質問と同じ
+  [ -n "${KIOSK_LANG:-}" ] || [ -e ~/.config/kiosk-lang ] || choose_language
   STEPS=6
-  step "確認" "Checking"
+  step "$(m "確認" "Checking" "확인" "检查" "檢查")"
   case "$rotate" in
     # カーネル (起動中の文字画面) は Sway と回る向きが逆
     0) kernel_rotate="" ;;
     90) kernel_rotate=",rotate=270" ;;
     180) kernel_rotate=",rotate=180" ;;
     270) kernel_rotate=",rotate=90" ;;
-    *) die "向きは 0 / 90 / 180 / 270 のどれかです: $rotate" ;;
+    *) die "$(m "向きは 0 / 90 / 180 / 270 のどれかです: $rotate" "The rotation must be 0, 90, 180 or 270: $rotate" "방향은 0, 90, 180, 270 중 하나여야 합니다: $rotate" "方向只能是 0、90、180 或 270：$rotate" "方向只能是 0、90、180 或 270：$rotate")" ;;
   esac
   self=$(realpath -- "${BASH_SOURCE[0]:-}" 2>/dev/null || true)
-  [ -f "$self" ] || die "ファイルに保存してから、bash setup.sh のように実行してください"
+  [ -f "$self" ] || die "$(m "ファイルに保存してから、bash setup.sh のように実行してください" "Save it to a file first, then run: bash setup.sh" "파일로 저장한 다음 bash setup.sh처럼 실행하세요" "请先保存为文件，再运行 bash setup.sh" "請先儲存為檔案，再執行 bash setup.sh")"
 
   model=$(tr -d '\0' 2>/dev/null </proc/device-tree/model || true)
-  echo "機種: ${model:-不明} / 向き: $rotate"
+  m "機種: ${model:-不明} / 向き: $rotate" "Model: ${model:-unknown} / Rotation: $rotate" "기종: ${model:-알 수 없음} / 방향: $rotate" "机型：${model:-未知} / 方向：$rotate" "機型：${model:-未知} / 方向：$rotate"
   case "$model" in
     *"Pi 4"* | *"Compute Module 4"* | *"Pi 5"* | *"Compute Module 5"*) ;;
-    *) echo "注意: Pi 4 / Pi 5 以外は想定していません。このまま続けます。" ;;
+    *) m "注意: Pi 4 / Pi 5 以外は想定していません。このまま続けます。" "Note: this is made for Pi 4 and Pi 5. Continuing anyway." "주의: Pi 4 / Pi 5용입니다. 그대로 계속합니다." "注意：仅针对 Pi 4 / Pi 5 设计。将继续运行。" "注意：僅針對 Pi 4 / Pi 5 設計。將繼續執行。" ;;
   esac
   free=$(df --output=avail -m / | tail -n1 | tr -d ' ')
   [ -x /usr/bin/chromium ] || [ "$free" -ge 1500 ] ||
-    die "SD カードの空きが足りません (残り ${free}MB)。1500MB 以上あけてください"
+    die "$(m "SD カードの空きが足りません (残り ${free}MB)。1500MB 以上あけてください" "Not enough free space on the microSD (${free}MB left). Free up at least 1500MB" "microSD 여유 공간이 부족합니다 (${free}MB 남음). 1500MB 이상 비우세요" "microSD 可用空间不足（剩余 ${free}MB）。请腾出至少 1500MB" "microSD 可用空間不足（剩餘 ${free}MB）。請騰出至少 1500MB")"
 
   if [ -z "$url" ] && [ ! -e "$URL_FILE" ] && [ -z "${KIOSK_FIRSTBOOT:-}" ]; then
-    read -r -p "表示する URL (空なら、microSD の public_html の中のページ): " url </dev/tty || true
+    read -r -p "$(m "表示する URL (- = microSD の public_html に置いたページ)" "URL to show (- = pages in public_html on the microSD)" "표시할 URL (- = microSD의 public_html 페이지)" "要显示的 URL（- = microSD 中 public_html 的页面）" "要顯示的 URL（- = microSD 中 public_html 的頁面）") [-]: " url </dev/tty || true
   fi
 
-  step "必要なパッケージ (数分かかります)" "Installing packages (takes several minutes)"
+  step "$(m "必要なパッケージ (数分かかります)" "Installing packages (takes several minutes)" "필요한 패키지 설치 (몇 분 소요)" "安装所需软件包（需要几分钟）" "安裝所需套件（需要幾分鐘）")"
   # 前に電源が切れるなどして、入れかけのまま残ったものがあれば済ませる
-  sudo dpkg --configure -a || echo "注意: 入れかけのパッケージを直せませんでした。このまま続けます。"
+  sudo dpkg --configure -a || m "注意: 入れかけのパッケージを直せませんでした。このまま続けます。" "Note: could not repair half-installed packages. Continuing anyway." "주의: 설치하다 만 패키지를 고치지 못했습니다. 그대로 계속합니다." "注意：无法修复未装完的软件包。将继续运行。" "注意：無法修復未裝完的套件。將繼續執行。"
   sudo apt-get update -o APT::Update::Error-Mode=any ||
-    echo "注意: パッケージ一覧の一部を取得できませんでした。手元の一覧で続けます。"
+    m "注意: パッケージ一覧の一部を取得できませんでした。手元の一覧で続けます。" "Note: could not download all package lists. Using the ones already here." "주의: 패키지 목록 일부를 받지 못했습니다. 기존 목록으로 계속합니다." "注意：无法获取部分软件包列表。将使用现有列表继续。" "注意：無法取得部分套件清單。將使用現有清單繼續。"
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     -o DPkg::Lock::Timeout=300 -o APT::Keep-Downloaded-Packages=false \
     sway chromium python3 fuzzel wob \
     pipewire pipewire-pulse wireplumber rtkit \
     fonts-liberation fonts-noto-color-emoji \
     cec-utils v4l-utils ir-keytable ||
-    die "パッケージを入れられませんでした。ネットワークと SD カードの空きを確かめてください"
+    die "$(m "パッケージを入れられませんでした。ネットワークと SD カードの空きを確かめてください" "Could not install the packages. Check the network and the free space on the microSD" "패키지를 설치하지 못했습니다. 네트워크와 microSD 여유 공간을 확인하세요" "无法安装软件包。请检查网络和 microSD 可用空间" "無法安裝套件。請檢查網路和 microSD 可用空間")"
   install_cjk
 
-  step "いまの設定の控え" "Backing up settings"
+  step "$(m "いまの設定の控え" "Backing up settings" "현재 설정 백업" "备份当前设置" "備份目前設定")"
   exists "$BEFORE" || save "$BEFORE"
   save "$RUN"
   CHANGED=1
-  echo "$STATE に保存しました"
+  m "$STATE に保存しました" "Saved in $STATE" "$STATE 에 저장했습니다" "已保存到 $STATE" "已儲存到 $STATE"
 
-  step "起動スクリプト" "Installing the kiosk"
+  step "$(m "起動スクリプト" "Installing the kiosk" "키오스크 설치" "安装启动脚本" "安裝啟動指令碼")"
   if [ -n "$url" ] || [ ! -e "$URL_FILE" ]; then
-    echo "$url" | sudo tee "$URL_FILE" >/dev/null
+    echo "${url#-}" | sudo tee "$URL_FILE" >/dev/null
   fi
+  write_say
   write_command
   write_browser
   write_tv
@@ -188,12 +233,12 @@ setup() {
   write_settings
   write_identity
   write_user_files "$rotate"
-  [ -z "${KIOSK_LANG:-}" ] || echo "$KIOSK_LANG" >~/.config/kiosk-lang # make-sd.sh で選んだ言語
+  [ -z "${KIOSK_LANG:-}" ] || echo "$KIOSK_LANG" >~/.config/kiosk-lang # いま選んだか、make-sd.sh で選んだ言語
   [ "$self" = "$SETUP" ] || put 755 "$SETUP" <"$self"
 
-  step "システム設定" "Changing system settings"
-  sudo raspi-config nonint do_boot_behaviour B2 || die "自動ログインを設定できませんでした"
-  [ -f "$AUTOLOGIN" ] || die "自動ログインを設定できませんでした"
+  step "$(m "システム設定" "Changing system settings" "시스템 설정" "系统设置" "系統設定")"
+  sudo raspi-config nonint do_boot_behaviour B2 || die "$(m "自動ログインを設定できませんでした" "Could not set up automatic login" "자동 로그인을 설정하지 못했습니다" "无法设置自动登录" "無法設定自動登入")"
+  [ -f "$AUTOLOGIN" ] || die "$(m "自動ログインを設定できませんでした" "Could not set up automatic login" "자동 로그인을 설정하지 못했습니다" "无法设置自动登录" "無法設定自動登入")"
   write_system_files
   sudo systemctl daemon-reload
   sudo systemctl enable kiosk-tv.service kiosk-warm.service kiosk-identity.service
@@ -201,40 +246,40 @@ setup() {
   set_cmdline quiet loglevel=0 \
     "video=HDMI-A-1:1920x1080@60$kernel_rotate" "video=HDMI-A-2:1920x1080@60$kernel_rotate"
 
-  step "片付け" "Cleaning up"
+  step "$(m "片付け" "Cleaning up" "정리" "清理" "清理")"
   commit
   grep -q " /srv/public_html " /etc/fstab || sudo mkdir -p "$PUBLIC"
   # 中身は $SETUP に入ったので、ダウンロードしたものは消す。git で管理しているものは残す
   if [[ $self != "$SETUP" && ${self##*/} == setup*.sh ]] && ! in_git "${self%/*}"; then
-    rm -f -- "$self" && echo "$self を消しました (次からは kiosk コマンドを使います)"
+    rm -f -- "$self" && m "$self を消しました (次からは kiosk コマンドを使います)" "Removed $self (from now on, use the kiosk command)" "$self 파일을 지웠습니다 (다음부터는 kiosk 명령을 사용합니다)" "已删除 $self（以后请使用 kiosk 命令）" "已刪除 $self（以後請使用 kiosk 指令）"
   fi
 
   echo
-  echo "できました。後から変えるときは、kiosk と打つと、できることの一覧が出ます。"
+  m "できました。後から変えるときは、kiosk と打つと、できることの一覧が出ます。" "Done. To change something later, type kiosk to see what you can do." "완료했습니다. 나중에 바꾸려면 kiosk를 입력하세요. 할 수 있는 일이 표시됩니다." "完成。以后要更改时，输入 kiosk 即可查看可用的操作。" "完成。以後要變更時，輸入 kiosk 即可查看可用的操作。"
   restart
 }
 
 undo() {
   STEPS=3
-  exists "$BEFORE" || die "控えがないので戻せません (まだ導入していないか、すでに戻してあります)"
+  exists "$BEFORE" || die "$(m "控えがないので戻せません (まだ導入していないか、すでに戻してあります)" "There is no backup to go back to (not set up yet, or already undone)" "백업이 없어 되돌릴 수 없습니다 (아직 설치하지 않았거나 이미 되돌렸습니다)" "没有备份，无法恢复（尚未安装，或已经恢复）" "沒有備份，無法恢復（尚未安裝，或已經恢復）")"
 
-  step "いまの設定の控え"
+  step "$(m "いまの設定の控え" "Backing up settings" "현재 설정 백업" "备份当前设置" "備份目前設定")"
   save "$RUN"
   CHANGED=1
 
-  step "キオスクにする前の状態に戻す"
+  step "$(m "キオスクにする前の状態に戻す" "Putting back the settings from before the kiosk" "키오스크 설치 전 상태로 되돌리기" "恢复到安装信息亭之前的状态" "恢復到安裝資訊站之前的狀態")"
   restore "$BEFORE" undo
-  echo "戻しました"
+  m "戻しました" "Done" "되돌렸습니다" "已恢复" "已恢復"
 
-  step "片付け"
+  step "$(m "片付け" "Cleaning up" "정리" "清理" "清理")"
   commit
   sudo rm -rf "$STATE"
   [ ! -d "$PUBLIC" ] || sudo rmdir --ignore-fail-on-non-empty "$PUBLIC"
 
   echo
-  echo "入れたパッケージは、ほかで使っているかもしれないので残しています。"
+  m "入れたパッケージは、ほかで使っているかもしれないので残しています。" "The installed packages are kept, because something else may use them." "설치한 패키지는 다른 곳에서 쓸 수 있으므로 남겨 두었습니다." "已安装的软件包可能另有用途，因此保留。" "已安裝的套件可能另有用途，因此保留。"
   if [ -d ~/.config/kiosk-chromium ]; then
-    echo "キオスクで使っていたログイン状態などは ~/.config/kiosk-chromium に残っています。不要なら消してください。"
+    m "キオスクで使っていたログイン状態などは ~/.config/kiosk-chromium に残っています。不要なら消してください。" "Logins and other browser data are still in ~/.config/kiosk-chromium. Delete it if you do not need it." "로그인 상태 등은 ~/.config/kiosk-chromium 에 남아 있습니다. 필요 없으면 지우세요." "登录状态等数据仍保留在 ~/.config/kiosk-chromium。不需要时请删除。" "登入狀態等資料仍保留在 ~/.config/kiosk-chromium。不需要時請刪除。"
   fi
   restart
 }
@@ -253,7 +298,7 @@ restart() {
   trap - INT TERM HUP ERR
   trap 'stop_keepalive' EXIT
   [ -z "${KIOSK_FIRSTBOOT:-}" ] || return 0 # 呼び出した側が再起動する (make-sd.sh)
-  echo "5秒後に再起動します (やめるときは Ctrl+C。設定は次の起動から効きます)"
+  m "5秒後に再起動します (やめるときは Ctrl+C。設定は次の起動から効きます)" "Restarting in 5 seconds (Ctrl+C to cancel. The settings take effect at the next start)" "5초 후 다시 시작합니다 (취소: Ctrl+C. 설정은 다음 시작부터 적용됩니다)" "5 秒后重启（按 Ctrl+C 取消。设置在下次启动时生效）" "5 秒後重新啟動（按 Ctrl+C 取消。設定在下次啟動時生效）"
   sleep 5
   sudo reboot
 }
@@ -280,22 +325,22 @@ finish() {
 
   {
     echo
-    echo "== 失敗しました: [$STEP/$STEPS] $STEP_NAME"
-    echo "理由: ${REASON:-命令が失敗しました ($FAILED)}"
+    m "== 失敗しました: [$STEP/$STEPS] $STEP_NAME" "== Failed: [$STEP/$STEPS] $STEP_NAME" "== 실패했습니다: [$STEP/$STEPS] $STEP_NAME" "== 失败：[$STEP/$STEPS] $STEP_NAME" "== 失敗：[$STEP/$STEPS] $STEP_NAME"
+    echo "$(m "理由" "Reason" "이유" "原因" "原因"): ${REASON:-$(m "命令が失敗しました" "a command failed" "명령이 실패했습니다" "命令执行失败" "指令執行失敗") ($FAILED)}"
     if [ -n "$CHANGED" ]; then
       # if の条件の中では set -e が効かないので、結果を受け取ってから分ける
       (set -e; restore "$RUN")
       code_restore=$?
       if [ "$code_restore" -eq 0 ]; then
         sudo rm -rf "$RUN"
-        echo "変えた設定は、実行する前の状態に戻しました。入れたパッケージは残しています。"
+        m "変えた設定は、実行する前の状態に戻しました。入れたパッケージは残しています。" "The settings were put back. The installed packages are kept." "바꾼 설정은 실행 전 상태로 되돌렸습니다. 설치한 패키지는 남겨 두었습니다." "已将设置恢复到运行之前的状态。已安装的软件包保留。" "已將設定恢復到執行之前的狀態。已安裝的套件保留。"
       else
-        echo "設定を元に戻せませんでした。再起動せずに、もう一度実行してください。続きから戻します。"
+        m "設定を元に戻せませんでした。再起動せずに、もう一度実行してください。続きから戻します。" "Could not put the settings back. Do not restart. Run it again to continue." "설정을 되돌리지 못했습니다. 다시 시작하지 말고 한 번 더 실행하세요. 이어서 되돌립니다." "无法恢复设置。请不要重启，再运行一次，将继续恢复。" "無法恢復設定。請不要重新啟動，再執行一次，將繼續恢復。"
       fi
     else
-      echo "設定は変えていません。"
+      m "設定は変えていません。" "No settings were changed." "설정은 바꾸지 않았습니다." "没有更改设置。" "沒有變更設定。"
     fi
-    echo "直してから、同じコマンドをもう一度実行してください。繰り返すときは、この表示をそのまま控えてください。"
+    m "直してから、同じコマンドをもう一度実行してください。繰り返すときは、この表示をそのまま控えてください。" "Fix the problem and run the same command again. If it keeps failing, save this message." "문제를 해결한 후 같은 명령을 다시 실행하세요. 계속되면 이 화면의 내용을 기록해 두세요." "解决问题后，请再次运行同一命令。如果反复失败，请保存此信息。" "解決問題後，請再次執行同一指令。如果反覆失敗，請儲存此訊息。"
   } >&2
   exit "$code"
 }
@@ -308,15 +353,15 @@ install_cjk() {
   while read -r sum path; do
     file=$dir/${path##*/}
     ! echo "$sum  $file" | sha256sum -c --status 2>/dev/null || continue
-    echo "フォントを取っています: ${path##*/}"
+    m "フォントを取っています: ${path##*/}" "Downloading a font: ${path##*/}" "글꼴을 받는 중: ${path##*/}" "正在下载字体：${path##*/}" "正在下載字型：${path##*/}"
     if ! sudo curl -fsSL --retry 3 --connect-timeout 10 --speed-limit 10000 --speed-time 30 \
       -o "$file.new" "https://raw.githubusercontent.com/notofonts/noto-cjk/$path" ||
       ! echo "$sum  $file.new" | sha256sum -c --status; then
-      echo "注意: 太さを細かく変えられるフォントを取れませんでした。ふつうと太字だけのものを使います。"
+      m "注意: 太さを細かく変えられるフォントを取れませんでした。ふつうと太字だけのものを使います。" "Note: could not download the fonts with all weights. Using regular and bold only." "주의: 굵기를 세밀하게 바꿀 수 있는 글꼴을 받지 못했습니다. 보통과 굵게만 사용합니다." "注意：无法下载可变粗细的字体。将只使用常规和粗体。" "注意：無法下載可變粗細的字型。將只使用標準和粗體。"
       sudo rm -rf "$dir"
       sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         -o DPkg::Lock::Timeout=300 -o APT::Keep-Downloaded-Packages=false fonts-noto-cjk ||
-        die "フォントを入れられませんでした。ネットワークと SD カードの空きを確かめてください"
+        die "$(m "フォントを入れられませんでした。ネットワークと SD カードの空きを確かめてください" "Could not install the fonts. Check the network and the free space on the microSD" "글꼴을 설치하지 못했습니다. 네트워크와 microSD 여유 공간을 확인하세요" "无法安装字体。请检查网络和 microSD 可用空间" "無法安裝字型。請檢查網路和 microSD 可用空間")"
       return
     fi
     sudo mv "$file.new" "$file"
@@ -388,23 +433,34 @@ restore() {
   sync
 }
 
+# kiosk の各コマンドが、いまの言語で文を出すためのもの
+write_say() {
+  { declare -f pick_language plain_console m; echo pick_language; } | put 644 "$LIB/say"
+}
+
 # 人が使うのは、この kiosk だけ
 write_command() {
   put 755 /usr/local/bin/kiosk <<'EOF'
 #!/bin/bash
 LIB=/usr/local/lib/kiosk
 LATEST=https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/setup.sh
+. /usr/local/lib/kiosk/say
 
 usage() {
-  cat <<'USAGE'
-kiosk status      いまの状態を見る
-kiosk url         表示する URL を変える
-kiosk wifi        Wi-Fi につなぐ
-kiosk rotate 90   画面の向きを変える (0 = 横 / 90 = 縦 / 180 と 270 は上下が逆)
-kiosk screen      画面の細かさを見る、変える (kiosk screen 4k / fhd)
-kiosk update      最新版に更新する。URL や向きはそのまま (kiosk update check は、新しい版があるかを見るだけ)
-kiosk undo        キオスクにする前の状態に戻す
-USAGE
+  printf 'kiosk %-12s' 'status'
+  m "いまの状態を見る" "Show the current state" "현재 상태 보기" "查看当前状态" "查看目前狀態"
+  printf 'kiosk %-12s' 'url'
+  m "表示する URL を変える" "Change the URL to show" "표시할 URL 바꾸기" "更改要显示的 URL" "變更要顯示的 URL"
+  printf 'kiosk %-12s' 'wifi'
+  m "Wi-Fi につなぐ" "Connect to Wi-Fi" "Wi-Fi 연결하기" "连接 Wi-Fi" "連線 Wi-Fi"
+  printf 'kiosk %-12s' 'rotate 90'
+  m "画面の向きを変える (0 = 横 / 90 = 縦 / 180 と 270 は上下が逆)" "Rotate the screen (0 = landscape / 90 = portrait / 180 and 270 = upside down)" "화면 방향 바꾸기 (0 = 가로 / 90 = 세로 / 180과 270은 상하 반전)" "更改屏幕方向（0 = 横向 / 90 = 纵向 / 180 和 270 为倒置）" "變更螢幕方向（0 = 橫向 / 90 = 直向 / 180 和 270 為倒置）"
+  printf 'kiosk %-12s' 'screen'
+  m "画面の細かさを見る、変える (kiosk screen 4k / fhd)" "Show or change the resolution (kiosk screen 4k / fhd)" "해상도 보기, 바꾸기 (kiosk screen 4k / fhd)" "查看或更改分辨率（kiosk screen 4k / fhd）" "查看或變更解析度（kiosk screen 4k / fhd）"
+  printf 'kiosk %-12s' 'update'
+  m "最新版に更新する。URL や向きはそのまま (kiosk update check は、新しい版があるかを見るだけ)" "Update to the latest version. Keeps the URL and rotation (kiosk update check only looks for a new version)" "최신 버전으로 업데이트. URL과 방향은 그대로 (kiosk update check는 새 버전이 있는지만 확인)" "更新到最新版本。URL 和方向保持不变（kiosk update check 只检查是否有新版本）" "更新到最新版本。URL 和方向維持不變（kiosk update check 只檢查是否有新版本）"
+  printf 'kiosk %-12s' 'undo'
+  m "キオスクにする前の状態に戻す" "Go back to how it was before the kiosk" "키오스크 설치 전 상태로 되돌리기" "恢复到安装信息亭之前的状态" "恢復到安裝資訊站之前的狀態"
 }
 
 update() {
@@ -412,14 +468,14 @@ update() {
   trap 'rm -rf "$tmp"' EXIT
   # 途中で切れたものを実行しないよう、最後の行まで届いたかを見る
   if ! curl -fsSL --retry 2 -o "$tmp/latest.sh" "$LATEST" || [ "$(tail -n 1 "$tmp/latest.sh")" != 'main "$@"' ]; then
-    echo "最新版を取得できませんでした。ネットワークを確かめてください。何も変えていません。" >&2
+    m "最新版を取得できませんでした。ネットワークを確かめてください。何も変えていません。" "Could not download the latest version. Check the network. Nothing was changed." "최신 버전을 받지 못했습니다. 네트워크를 확인하세요. 아무것도 바꾸지 않았습니다." "无法获取最新版本。请检查网络。没有做任何更改。" "無法取得最新版本。請檢查網路。沒有做任何變更。" >&2
     exit 1
   fi
   if cmp -s "$tmp/latest.sh" "$LIB/setup.sh"; then
-    echo "すでに最新です。"
+    m "すでに最新です。" "Already up to date." "이미 최신 버전입니다." "已经是最新版本。" "已經是最新版本。"
     exit 0
   elif [ "${1:-}" = check ]; then
-    echo "新しい版があります。"
+    m "新しい版があります。" "A new version is available." "새 버전이 있습니다." "有新版本。" "有新版本。"
     exit 0
   fi
   bash "$tmp/latest.sh"
@@ -430,13 +486,13 @@ command=${1:-}
 case "$command" in
   status | url | wifi | screen) exec "$LIB/$command" "$@" ;;
   rotate)
-    [ $# -eq 1 ] || { echo "向きを付けてください。例: kiosk rotate 90 (0 = 横 / 90 = 縦 / 180 と 270 は上下が逆)" >&2; exit 1; }
+    [ $# -eq 1 ] || { m "向きを付けてください。例: kiosk rotate 90 (0 = 横 / 90 = 縦 / 180 と 270 は上下が逆)" "Add the rotation. Example: kiosk rotate 90 (0 = landscape / 90 = portrait / 180 and 270 = upside down)" "방향을 붙이세요. 예: kiosk rotate 90 (0 = 가로 / 90 = 세로 / 180과 270은 상하 반전)" "请加上方向。例：kiosk rotate 90（0 = 横向 / 90 = 纵向 / 180 和 270 为倒置）" "請加上方向。例：kiosk rotate 90（0 = 橫向 / 90 = 直向 / 180 和 270 為倒置）" >&2; exit 1; }
     exec bash "$LIB/setup.sh" "$1"
     ;;
   update) update "$@" ;;
   undo) exec bash "$LIB/setup.sh" undo ;;
   "" | help | -h | --help) usage ;;
-  *) echo "「$command」という使い方はありません。" >&2; usage >&2; exit 1 ;;
+  *) m "「$command」という使い方はありません。" "There is no “$command” command." "'$command' 명령은 없습니다." "没有“$command”这个用法。" "沒有「$command」這個用法。" >&2; usage >&2; exit 1 ;;
 esac
 EOF
 }
@@ -471,6 +527,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 sys.dont_write_bytecode = True
 words = SourceFileLoader("words", "/usr/local/lib/kiosk/words").load_module()
+m = words.m
 
 URL_FILE = Path(os.environ.get("KIOSK_URL_FILE", "/boot/firmware/kiosk_url.txt"))
 # URL が空のときは、ここに置いたページを自分で配って開く。ほかの機器からは見えない
@@ -610,7 +667,7 @@ def wait_for_site():
         except (OSError, ssl.SSLError, ValueError) as e:
             reason = e
         time.sleep(0.2)
-    log(f"サイトにつながらないまま開きます: {reason}")
+    log(m(f"サイトにつながらないまま開きます: {reason}", f"Could not reach the site. Opening it anyway: {reason}", f"사이트에 연결되지 않은 채로 엽니다: {reason}", f"无法连接网站，仍将打开：{reason}", f"無法連線網站，仍將開啟：{reason}"))
 
 
 def find_pages():
@@ -623,7 +680,7 @@ def find_pages():
             break
         time.sleep(0.1)
     else:
-        log("microSD の PUBLIC_HTML を開けません")
+        log(m("microSD の PUBLIC_HTML を開けません", "Could not open PUBLIC_HTML on the microSD", "microSD의 PUBLIC_HTML을 열 수 없습니다", "无法打开 microSD 中的 PUBLIC_HTML", "無法開啟 microSD 中的 PUBLIC_HTML"))
     PUBLIC = DRIVE
 
 
@@ -689,7 +746,7 @@ def api_files(own, asked):
     top = PUBLIC.resolve()
     folder = (top / asked.get("path", "").strip("/")).resolve()
     if not folder.is_relative_to(top) or not folder.is_dir():
-        raise Refused(404, "そのフォルダーはありません")
+        raise Refused(404, m("そのフォルダーはありません", "There is no such folder", "그런 폴더가 없습니다", "没有该文件夹", "沒有該資料夾"))
     files = []
     for path in sorted(folder.iterdir(), key=lambda path: path.name):
         # Mac と Windows が自分で作るものは出さない
@@ -705,12 +762,12 @@ def api_screen(own, asked):
     if asked:
         on = asked.get("on")
         if not isinstance(on, bool):
-            raise Refused(400, '{"on": true} か {"on": false} を送ってください')
+            raise Refused(400, m('{"on": true} か {"on": false} を送ってください', 'Send {"on": true} or {"on": false}', '{"on": true} 또는 {"on": false}를 보내세요', '请发送 {"on": true} 或 {"on": false}', '請傳送 {"on": true} 或 {"on": false}'))
         SCREEN.write_text("on" if on else "off")  # キーを押したら必ずつくように、キーの見張りにも伝える
         output("swaymsg", f"output * power {'on' if on else 'off'}")
     screens = json.loads(output("swaymsg", "-t", "get_outputs") or "[]")
     if not screens:
-        raise Refused(503, "画面がつながっていません")
+        raise Refused(503, m("画面がつながっていません", "No screen is connected", "화면이 연결되어 있지 않습니다", "未连接屏幕", "未連接螢幕"))
     return {"on": screens[0]["power"], "width": screens[0]["rect"]["width"], "height": screens[0]["rect"]["height"]}
 
 
@@ -718,14 +775,14 @@ def api_volume(own, asked):
     level, muted = asked.get("level"), asked.get("muted")
     if asked and (level is None and muted is None or level is not None and (type(level) not in (int, float) or not 0 <= level <= 100)
                   or muted is not None and not isinstance(muted, bool)):
-        raise Refused(400, '{"level": 0 から 100, "muted": true か false} を送ってください。片方だけでもかまいません')
+        raise Refused(400, m('{"level": 0 から 100, "muted": true か false} を送ってください。片方だけでもかまいません', 'Send {"level": 0 to 100, "muted": true or false}. You can also send just one of them', '{"level": 0~100, "muted": true 또는 false}를 보내세요. 하나만 보내도 됩니다', '请发送 {"level": 0 到 100, "muted": true 或 false}。也可以只发送其中一个', '請傳送 {"level": 0 到 100, "muted": true 或 false}。也可以只傳送其中一個'))
     if level is not None:
         output("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{round(level)}%")
     if muted is not None:
         output("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", str(int(muted)))
     now = output("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@").split()  # 例: Volume: 0.45 [MUTED]
     if len(now) < 2:
-        raise Refused(503, "音の出力先がありません")
+        raise Refused(503, m("音の出力先がありません", "There is no audio output", "소리 출력 장치가 없습니다", "没有音频输出", "沒有音訊輸出"))
     return {"level": round(float(now[1]) * 100), "muted": len(now) > 2}
 
 
@@ -772,17 +829,17 @@ class Pages(http.server.SimpleHTTPRequestHandler):
     def api(self, actions, asked):
         caller = self.caller()
         if not caller:
-            return self.reply(403, {"error": "このページからは使えません"})
+            return self.reply(403, {"error": m("このページからは使えません", "This page cannot use the API", "이 페이지에서는 사용할 수 없습니다", "此页面无法使用", "此頁面無法使用")})
         action = actions.get(urlsplit(self.path).path.removeprefix("/api/"))
         if not action:
-            return self.reply(404, {"error": "そのような API はありません"})
+            return self.reply(404, {"error": m("そのような API はありません", "There is no such API", "그런 API는 없습니다", "没有该 API", "沒有該 API")})
         try:
             result = action(caller == "own", asked)
         except Refused as e:
             return self.reply(e.args[0], {"error": e.args[1]})
         except Exception as e:
-            log(f"API に失敗しました ({type(e).__name__})")
-            return self.reply(500, {"error": "うまくいきませんでした"})
+            log(m(f"API に失敗しました ({type(e).__name__})", f"The API failed ({type(e).__name__})", f"API가 실패했습니다 ({type(e).__name__})", f"API 失败（{type(e).__name__}）", f"API 失敗（{type(e).__name__}）"))
+            return self.reply(500, {"error": words.t("うまくいきませんでした")})
         self.reply(200, result)
 
     def do_GET(self):
@@ -800,7 +857,7 @@ class Pages(http.server.SimpleHTTPRequestHandler):
             asked = None
         if not isinstance(asked, dict) or not asked:
             self.close_connection = True  # 読み残しを、次の頼みごとと間違えない
-            return self.reply(400, {"error": "変えたいことを JSON で送ってください"})
+            return self.reply(400, {"error": m("変えたいことを JSON で送ってください", "Send what you want to change as JSON", "바꿀 내용을 JSON으로 보내세요", "请用 JSON 发送要更改的内容", "請用 JSON 傳送要變更的內容")})
         self.api(CHANGE, asked)
 
     def do_OPTIONS(self):  # 外のサイトが変える前に、ブラウザがしてくる問い合わせ
@@ -874,7 +931,7 @@ def serve_pages():
         try:
             server = PageServer(("127.0.0.1", PORT), Pages)
         except OSError as e:
-            log(f"public_html を配れません: {e}")
+            log(m(f"public_html を配れません: {e}", f"Could not serve public_html: {e}", f"public_html을 제공할 수 없습니다: {e}", f"无法提供 public_html：{e}", f"無法提供 public_html：{e}"))
             return
         threading.Thread(target=server.serve_forever, daemon=True).start()
 
@@ -885,7 +942,7 @@ def unmute():
         if subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"], capture_output=True).returncode == 0:
             return
         time.sleep(1)
-    log("音の出力先が見つかりません")
+    log(m("音の出力先が見つかりません", "No audio output found", "소리 출력 장치를 찾을 수 없습니다", "找不到音频输出", "找不到音訊輸出"))
 
 
 def prepare_profile():
@@ -1049,16 +1106,16 @@ def watch(browser, home):
     while True:
         browser.rest(CHECK_EVERY)
         if browser.crashed:
-            return "ページが落ちました"
+            return m("ページが落ちました", "The page crashed", "페이지가 비정상 종료되었습니다", "页面已崩溃", "頁面已當機")
         if browser.dialog:
             continue  # 確認の小窓が出ている間は、返事がなくて当たり前
         address = browser.look()
         if browser.crashed:
-            return "ページが落ちました"
+            return m("ページが落ちました", "The page crashed", "페이지가 비정상 종료되었습니다", "页面已崩溃", "頁面已當機")
         if address is None and not browser.dialog:
             misses += 1
             if misses >= MAX_MISSES:
-                return "画面が固まりました"
+                return m("画面が固まりました", "The page stopped responding", "페이지가 응답하지 않습니다", "页面没有响应", "頁面沒有回應")
             continue
         misses = 0
         # つながらないときの画面のままなら、開き直す
@@ -1066,7 +1123,7 @@ def watch(browser, home):
             errors += 1
             if errors >= 2:
                 errors = 0
-                log("ページを開けていないので、読み込み直します")
+                log(m("ページを開けていないので、読み込み直します", "The page could not be opened. Loading it again", "페이지가 열리지 않아 다시 불러옵니다", "页面未能打开，正在重新加载", "頁面未能開啟，正在重新載入"))
                 browser.call("Page.navigate", {"url": with_ip(home)}, browser.session)
         else:
             errors = 0
@@ -1108,7 +1165,7 @@ def main():
                                                        "setting": "granted" if site else "denied", "origin": site_of(home)})
             reason = watch(browser, home)
         except Gone:
-            reason = "ブラウザが終わりました"
+            reason = m("ブラウザが終わりました", "The browser closed", "브라우저가 종료되었습니다", "浏览器已退出", "瀏覽器已結束")
         finally:
             browser.stop()
         # すぐ落ちるのを繰り返すときは、間をあける
@@ -1116,7 +1173,7 @@ def main():
             pause = 1
         else:
             pause = min(pause * 2, 30)
-        log(f"{reason}。{pause} 秒後に開き直します")
+        log(m(f"{reason}。{pause} 秒後に開き直します", f"{reason}. Opening it again in {pause} seconds", f"{reason}. {pause}초 후 다시 엽니다", f"{reason}。{pause} 秒后重新打开", f"{reason}。{pause} 秒後重新開啟"))
         time.sleep(pause)
 
 
@@ -1129,6 +1186,7 @@ EOF
 write_tv() {
   put 755 "$LIB/tv" <<'EOF'
 #!/bin/bash
+. /usr/local/lib/kiosk/say
 # CEC に対応していないテレビでは何も起きない。失敗しても起動は止めない
 
 if command -v cec-client >/dev/null; then
@@ -1143,18 +1201,18 @@ for dev in /dev/cec*; do
   timeout 10 cec-ctl -d "$dev" --playback --osd-name Kiosk >/dev/null 2>&1
   addr=$(timeout 10 cec-ctl -d "$dev" 2>/dev/null | sed -n 's/^[[:space:]]*Physical Address[[:space:]]*:[[:space:]]*//p' | head -n1)
   case "$addr" in
-    "" | f.f.f.f | 0.0.0.0) echo "$dev: テレビが見つかりません"; continue ;;
+    "" | f.f.f.f | 0.0.0.0) m "$dev: テレビが見つかりません" "$dev: no TV found" "$dev: TV를 찾을 수 없습니다" "$dev：找不到电视" "$dev：找不到電視"; continue ;;
   esac
   timeout 10 cec-ctl -d "$dev" --to 0 --image-view-on >/dev/null 2>&1
   timeout 10 cec-ctl -d "$dev" --active-source "phys-addr=$addr" >/dev/null 2>&1
-  echo "$dev: テレビにつながりました ($addr)"
+  m "$dev: テレビにつながりました ($addr)" "$dev: connected to the TV ($addr)" "$dev: TV에 연결되었습니다 ($addr)" "$dev：已连接电视（$addr）" "$dev：已連線電視（$addr）"
 done
 
 # リモコンの「決定」と「戻る」は、そのままではブラウザに届かないので Enter と Esc にする
 for rc in /sys/class/rc/rc*; do
   grep -qs '^NAME=rc-cec$' "$rc/uevent" || continue
   ir-keytable -s "${rc##*/}" -k 0x00=KEY_ENTER -k 0x0d=KEY_ESC >/dev/null 2>&1 &&
-    echo "${rc##*/}: テレビのリモコンを使えるようにしました"
+    m "${rc##*/}: テレビのリモコンを使えるようにしました" "${rc##*/}: the TV remote control is ready" "${rc##*/}: TV 리모컨을 사용할 수 있습니다" "${rc##*/}：已可使用电视遥控器" "${rc##*/}：已可使用電視遙控器"
 done
 exit 0
 EOF
@@ -1178,46 +1236,48 @@ EOF
 write_status() {
   put 755 "$LIB/status" <<'EOF'
 #!/bin/bash
-echo "名前:     $(hostname).local"
-echo "機種:     $(tr -d '\0' 2>/dev/null </proc/device-tree/model)"
-echo "稼働:     $(uptime -p)"
-echo "メモリ:   $(free -h | awk '/^Mem/ {print $3 " / " $2 " 使用"}')"
+. /usr/local/lib/kiosk/say
+echo "$(m "名前" "Name" "이름" "名称" "名稱"): $(hostname).local"
+echo "$(m "機種" "Model" "기종" "机型" "機型"): $(tr -d '\0' 2>/dev/null </proc/device-tree/model)"
+echo "$(m "稼働" "Uptime" "가동 시간" "运行时间" "運作時間"): $(uptime -p)"
+echo "$(m "メモリ" "Memory" "메모리" "内存" "記憶體"): $(free -h | awk '/^Mem/ {print $3 " / " $2}')"
 if command -v vcgencmd >/dev/null; then
-  echo "温度:     $(vcgencmd measure_temp 2>/dev/null | cut -d= -f2)"
+  echo "$(m "温度" "Temperature" "온도" "温度" "溫度"): $(vcgencmd measure_temp 2>/dev/null | cut -d= -f2)"
   bits=$(vcgencmd get_throttled 2>/dev/null | cut -d= -f2)
   if [[ $bits =~ ^0x[0-9a-fA-F]+$ ]]; then
     msg=""
-    ((bits & 0x1)) && msg+=" いま電圧不足"
-    ((bits & 0xe)) && msg+=" いま速度を制限中"
-    ((bits & 0x10000)) && msg+=" 電圧不足があった"
-    ((bits & 0xe0000)) && msg+=" 速度の制限があった"
-    echo "電源と熱:${msg:- 問題なし}"
+    ((bits & 0x1)) && msg+=", $(m "いま電圧不足" "low voltage now" "현재 전압 부족" "当前电压不足" "目前電壓不足")"
+    ((bits & 0xe)) && msg+=", $(m "いま速度を制限中" "slowed down now" "현재 속도 제한 중" "当前正在限速" "目前正在限速")"
+    ((bits & 0x10000)) && msg+=", $(m "電圧不足があった" "low voltage earlier" "전압 부족이 있었음" "曾经电压不足" "曾經電壓不足")"
+    ((bits & 0xe0000)) && msg+=", $(m "速度の制限があった" "slowed down earlier" "속도 제한이 있었음" "曾经限速" "曾經限速")"
+    msg=${msg#, }
+    echo "$(m "電源と熱" "Power and heat" "전원과 온도" "电源和温度" "電源和溫度"): ${msg:-$(m "問題なし" "OK" "문제없음" "正常" "正常")}"
   fi
 fi
 # 招待リンクのような秘密を含むことがあるので、サイトの名前だけを出す
 if grep -q '[^[:space:]]' /boot/firmware/kiosk_url.txt 2>/dev/null; then
-  echo "サイト:   $(sed -E 's#^([a-z]+://)([^/?\#]*@)?([^/?\#]+).*#\1\3#' /boot/firmware/kiosk_url.txt 2>/dev/null | head -n1)"
+  echo "$(m "サイト" "Site" "사이트" "网站" "網站"): $(sed -E 's#^([a-z]+://)([^/?\#]*@)?([^/?\#]+).*#\1\3#' /boot/firmware/kiosk_url.txt 2>/dev/null | head -n1)"
 else
-  echo "サイト:   microSD の public_html (http://localhost:8080/)"
+  echo "$(m "サイト" "Site" "사이트" "网站" "網站"): $(m "microSD の public_html" "public_html on the microSD" "microSD의 public_html" "microSD 中的 public_html" "microSD 中的 public_html") (http://localhost:8080/)"
 fi
-echo "ブラウザ: $(pgrep -f -- '--remote-debugging-pipe' >/dev/null && echo 動いています || echo 動いていません)"
+echo "$(m "ブラウザ" "Browser" "브라우저" "浏览器" "瀏覽器"): $(pgrep -f -- '--remote-debugging-pipe' >/dev/null && m "動いています" "running" "실행 중" "正在运行" "正在執行" || m "動いていません" "not running" "실행 중이 아님" "未运行" "未執行")"
 # 起動してから、読み取りが間に合わずに捨てた UDP の数。通話の後に増えていたら、受け皿が足りていない
 dropped=$(cat /proc/net/snmp /proc/net/snmp6 2>/dev/null | awk '
   $1 == "Udp:" && !n { for (i = 2; i <= NF; i++) if ($i == "RcvbufErrors") n = i; next }
   $1 == "Udp:" { sum += $n }
   $1 == "Udp6RcvbufErrors" { sum += $2 }
   END { print sum + 0 }')
-echo "UDP あふれ: $dropped 個 (起動してから)"
-echo "映像出力:"
+m "取りこぼした UDP: $dropped 個 (起動してから)" "Dropped UDP packets: $dropped (since start)" "놓친 UDP 패킷: $dropped개 (시작한 후)" "丢失的 UDP 数据包：$dropped 个（启动后）" "遺失的 UDP 封包：$dropped 個（啟動後）"
+m "映像出力:" "Video outputs:" "영상 출력:" "视频输出：" "視訊輸出："
 for c in /sys/class/drm/card*-HDMI-A-*; do
   [ -e "$c/status" ] && echo "  ${c##*card?-}: $(cat "$c/status")"
 done
-/usr/local/lib/kiosk/screen | sed 's/^/  いまの表示 /'
-echo "カメラ:"
+/usr/local/lib/kiosk/screen | sed 's/^/  /'
+m "カメラ:" "Cameras:" "카메라:" "摄像头：" "攝影機："
 for c in /sys/class/video4linux/video*; do
   [[ $(readlink -f "$c/device" 2>/dev/null) == */usb* ]] && cat "$c/name"
-done | sort -u | sed 's/^/  /' | grep . || echo "  USB カメラが見つかりません。ケーブルと差し込み口を確かめてください"
-echo "最近の記録:"
+done | sort -u | sed 's/^/  /' | grep . || m "  USB カメラが見つかりません。ケーブルと差し込み口を確かめてください" "  No USB camera found. Check the cable and the port" "  USB 카메라를 찾을 수 없습니다. 케이블과 단자를 확인하세요" "  找不到 USB 摄像头。请检查线缆和接口" "  找不到 USB 攝影機。請檢查線材和連接埠"
+m "最近の記録:" "Recent log:" "최근 기록:" "最近的记录：" "最近的記錄："
 journalctl -b -t kiosk -t kiosk-tv -n 15 --no-pager -o short 2>/dev/null | sed 's/^/  /'
 EOF
 }
@@ -1421,62 +1481,62 @@ write_url() {
 # kiosk url -            空にして、microSD の public_html の中のページを開く
 # kiosk url back         1 つ前の URL に戻す。kiosk url back 2 なら 2 つ前
 
+. /usr/local/lib/kiosk/say
 FILE=/boot/firmware/kiosk_url.txt
 HISTORY=/var/lib/kiosk/urls # 前に開いていた URL。新しい順に 5 件
 BROWSER='^/usr/lib/chromium/chromium .*--user-data-dir=[^ ]*/kiosk-chromium ' # 設定ページのものは閉じない
 
-die() { echo "変えませんでした: $*" >&2; exit 1; }
+die() { echo "$(m "変えませんでした: " "Not changed: " "변경하지 않았습니다: " "未更改：" "未變更：")$*" >&2; exit 1; }
 
 now=$(head -n 1 "$FILE" 2>/dev/null)
 if [[ $* =~ ^back( [1-5])?$ ]]; then
   url=$*
 elif [ $# -gt 1 ]; then
-  die "URL に空白が入っています。kiosk url だけを実行して、後から貼り付けてください"
+  die "$(m "URL に空白が入っています。kiosk url だけを実行して、後から貼り付けてください" "the URL contains a space. Run kiosk url alone, then paste the URL" "URL에 공백이 있습니다. kiosk url만 실행한 다음 붙여 넣으세요" "URL 中有空格。请只运行 kiosk url，然后再粘贴" "URL 中有空格。請只執行 kiosk url，然後再貼上")"
 elif [ $# -eq 1 ]; then
   url=$1
 else
-  echo "今の URL: ${now:-なし (microSD の public_html の中のページを開いています)}"
-  read -r -p "新しい URL (変えないなら Enter だけ、public_html を開くなら -、前の URL に戻すなら back): " url
+  read -r -p "$(m "表示する URL (- = microSD の public_html に置いたページ / back = 前の URL)" "URL to show (- = pages in public_html on the microSD / back = the URL before this one)" "표시할 URL (- = microSD의 public_html 페이지 / back = 이전 URL)" "要显示的 URL（- = microSD 中 public_html 的页面 / back = 以前的 URL）" "要顯示的 URL（- = microSD 中 public_html 的頁面 / back = 以前的 URL）") [${now:--}]: " url
 fi
 [ $# -eq 0 ] || [ -n "$url" ] || url=-
 
 # 前後の空白と、一緒に貼り付けた引用符を取る
 url=$(printf '%s' "$url" | sed -E "s/^[[:space:]\"']+//; s/[[:space:]\"']+\$//")
 if [ -z "$url" ]; then
-  echo "変えていません。"
+  m "変えていません。" "Nothing was changed." "바꾸지 않았습니다." "没有更改。" "沒有變更。"
   exit 0
 fi
 if [ "$url" = - ]; then
   url=""
 elif [[ $url =~ ^back( ([1-5]))?$ ]]; then
   url=$(sudo sed -n "${BASH_REMATCH[2]:-1}p" "$HISTORY" 2>/dev/null)
-  [ -n "$url" ] || die "前の URL を覚えていません"
+  [ -n "$url" ] || die "$(m "前の URL を覚えていません" "there is no earlier URL" "이전 URL이 없습니다" "没有以前的 URL" "沒有以前的 URL")"
 else
-  [[ $url != *[[:space:]]* ]] || die "URL に空白が入っています"
+  [[ $url != *[[:space:]]* ]] || die "$(m "URL に空白が入っています" "the URL contains a space" "URL에 공백이 있습니다" "URL 中有空格" "URL 中有空格")"
   if [[ $url =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(:[0-9]+)?([/?#].*)?$ ]]; then
     url="https://$url"
   fi
-  [[ $url =~ ^(https?://[^/?#]+|file:///.) ]] || die "https:// か http:// で始まる URL を入れてください"
+  [[ $url =~ ^(https?://[^/?#]+|file:///.) ]] || die "$(m "https:// か http:// で始まる URL を入れてください" "enter a URL that starts with https:// or http://" "https:// 또는 http://로 시작하는 URL을 입력하세요" "请输入以 https:// 或 http:// 开头的 URL" "請輸入以 https:// 或 http:// 開頭的 URL")"
 fi
 
 if [ -n "$now" ] && [ "$now" != "$url" ]; then
   sudo mkdir -p -m 700 "${HISTORY%/*}"
   { echo "$now"; sudo cat "$HISTORY" 2>/dev/null; } | awk -v url="$url" 'BEGIN { seen[url] = 1 } !seen[$0]++ && n++ < 5' |
-    sudo install -m 600 /dev/stdin "$HISTORY.new" && sudo mv "$HISTORY.new" "$HISTORY" || die "前の URL を覚えられませんでした"
+    sudo install -m 600 /dev/stdin "$HISTORY.new" && sudo mv "$HISTORY.new" "$HISTORY" || die "$(m "前の URL を覚えられませんでした" "could not save the earlier URL" "이전 URL을 저장하지 못했습니다" "无法保存以前的 URL" "無法儲存以前的 URL")"
 fi
 # 途中で電源が切れても空にならないよう、書き終えてから入れ替える
-echo "$url" | sudo tee "$FILE.new" >/dev/null || die "保存できませんでした"
-sudo mv "$FILE.new" "$FILE" || die "保存できませんでした"
+echo "$url" | sudo tee "$FILE.new" >/dev/null || die "$(m "保存できませんでした" "could not save" "저장하지 못했습니다" "无法保存" "無法儲存")"
+sudo mv "$FILE.new" "$FILE" || die "$(m "保存できませんでした" "could not save" "저장하지 못했습니다" "无法保存" "無法儲存")"
 sync
-echo "変えました: ${url:-microSD の public_html の中のページ}"
+echo "$(m "変えました: " "Changed: " "변경했습니다: " "已更改：" "已變更：")${url:-$(m "microSD の public_html の中のページ" "pages in public_html on the microSD" "microSD의 public_html 페이지" "microSD 中 public_html 的页面" "microSD 中 public_html 的頁面")}"
 
 # ブラウザを閉じると、見張りが新しい URL で開き直す
 if sudo pkill -TERM -f -- "$BROWSER"; then
-  echo "画面は数秒で切り替わります。"
+  m "画面は数秒で切り替わります。" "The screen changes in a few seconds." "몇 초 후 화면이 바뀝니다." "屏幕将在几秒后切换。" "螢幕將在幾秒後切換。"
 elif pgrep -x sway >/dev/null; then
-  echo "まもなく画面に出ます。"
+  m "まもなく画面に出ます。" "It will be on the screen shortly." "곧 화면에 나옵니다." "即将显示在屏幕上。" "即將顯示在螢幕上。"
 else
-  echo "次の起動から表示します。今すぐ表示するには sudo reboot を実行してください。"
+  m "次の起動から表示します。今すぐ表示するには sudo reboot を実行してください。" "It is shown from the next start. To show it now, run sudo reboot." "다음 시작부터 표시됩니다. 지금 표시하려면 sudo reboot을 실행하세요." "将从下次启动开始显示。要立即显示，请运行 sudo reboot。" "將從下次啟動開始顯示。要立即顯示，請執行 sudo reboot。"
 fi
 EOF
 }
@@ -1502,7 +1562,11 @@ import os
 import struct
 import subprocess
 import sys
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+m = SourceFileLoader("words", "/usr/local/lib/kiosk/words").load_module().m
 
 CHOICE = Path.home() / ".config/kiosk-screen"
 WIDTH, HEIGHT = 1920, 1080
@@ -1609,7 +1673,7 @@ def adjust():
             continue  # 一度頼んでもだめだった。繰り返さない
         tried[name] = want
         width, height, refresh = mode
-        print(f"{name}: {width}x{height} 倍率 {scale:.3g} にします", flush=True)
+        print(m(f"{name}: {width}x{height} 倍率 {scale:.3g} にします", f"{name}: changing to {width}x{height}, scale {scale:.3g}", f"{name}: {width}x{height}, 배율 {scale:.3g}(으)로 바꿉니다", f"{name}：更改为 {width}x{height}，缩放 {scale:.3g}", f"{name}：變更為 {width}x{height}，縮放 {scale:.3g}"), flush=True)
         sway(f"output {name} mode {width}x{height}@{refresh / 1000:.3f}Hz scale {scale:.7f}")
 
 
@@ -1617,10 +1681,11 @@ def show():
     found = outputs()
     for o in found:
         mode, page = o["current_mode"], o["rect"]
-        print(f"{o['name']}: {mode['width']}x{mode['height']} {mode['refresh'] / 1000:.0f}Hz、倍率 {o['scale']:.3g}"
-              f" (ページからは {page['width']}x{page['height']})")
+        print(f"{o['name']}: {mode['width']}x{mode['height']} {mode['refresh'] / 1000:.0f}Hz,",
+              m("倍率", "scale", "배율", "缩放", "縮放"), f"{o['scale']:.3g},",
+              m("ページの大きさ", "page size", "페이지 크기", "页面大小", "頁面大小"), f"{page['width']}x{page['height']}")
     if not found:
-        print("画面が見つかりません")
+        print(m("画面が見つかりません", "No screen found", "화면을 찾을 수 없습니다", "找不到屏幕", "找不到螢幕"))
 
 
 if "SWAYSOCK" not in os.environ:  # SSH から使うとき
@@ -1645,7 +1710,12 @@ match sys.argv[1:]:
             for _ in events.stdout:
                 adjust()
     case _:
-        sys.exit(__doc__.strip())
+        sys.exit("\n".join(f"kiosk screen {command:10}{text}" for command, text in {
+            "": m("いまの画面の大きさと倍率を見る", "Show the current resolution and scale", "현재 화면 크기와 배율 보기", "查看当前的分辨率和缩放", "查看目前的解析度和縮放"),
+            "fhd": m("フル HD で出す (標準)", "Full HD (default)", "풀 HD로 출력 (기본)", "以全高清输出（默认）", "以 Full HD 輸出（預設）"),
+            "4k": m("4K の画面には 4K で出す", "4K, if the screen supports it", "4K 화면이면 4K로 출력", "屏幕支持时以 4K 输出", "螢幕支援時以 4K 輸出"),
+            "zoom 125": m("文字や絵の大きさ (50 から 300。標準は 100)", "Size of text and images (50 to 300, default 100)", "글자와 그림 크기 (50~300, 기본 100)", "文字和图片的大小（50 到 300，默认 100）", "文字和圖片的大小（50 到 300，預設 100）"),
+        }.items()))
 EOF
 }
 
@@ -1656,6 +1726,7 @@ write_volume() {
 # volume up / down / mute    音量を変えて、いまの大きさを画面に出す
 # volume show                画面に出す係。Sway から動かし続ける
 
+. /usr/local/lib/kiosk/say
 SINK=@DEFAULT_AUDIO_SINK@
 PIPE=$XDG_RUNTIME_DIR/kiosk-volume
 
@@ -1682,7 +1753,7 @@ case "$1" in
   up) wpctl set-mute $SINK 0 && wpctl set-volume -l 1.0 $SINK 5%+ ;;
   down) wpctl set-mute $SINK 0 && wpctl set-volume $SINK 5%- ;;
   mute) wpctl set-mute $SINK toggle ;;
-esac || { echo "音の出力先が見つかりません"; exit 1; }
+esac || { m "音の出力先が見つかりません" "No audio output found" "소리 출력 장치를 찾을 수 없습니다" "找不到音频输出" "找不到音訊輸出"; exit 1; }
 
 # 例: Volume: 0.45 [MUTED]。消音中は灰色で出す
 read -r _ level muted < <(wpctl get-volume $SINK)
@@ -1697,9 +1768,18 @@ write_words() {
   put 644 "$LIB/words" <<'EOF'
 """画面に出す言葉。日本語で書いた元の文から、選んだ言語の文を引く"""
 
+import os
+import pwd
+import sys
 from pathlib import Path
 
-FILE = Path.home() / ".config/kiosk-lang"  # ja / en / ko / zh-Hans / zh-Hant。なければ ja
+
+def home():
+    """kiosk を使っているユーザーのホーム。sudo で動いていても、元のユーザーのもの"""
+    return Path(pwd.getpwuid(int(os.environ.get("SUDO_UID") or os.getuid())).pw_dir)
+
+
+FILE = home() / ".config/kiosk-lang"  # ja / en / ko / zh-Hans / zh-Hant。なければ en
 LANGS = ["en", "ko", "zh-Hans", "zh-Hant"]
 # ページに伝える言語と、フォントを選ぶときの言語
 ACCEPT = {"ja": "ja,en", "en": "en-US,en", "ko": "ko-KR,ko,en", "zh-Hans": "zh-CN,zh,en", "zh-Hant": "zh-TW,zh,en"}
@@ -1710,14 +1790,21 @@ def lang():
     try:
         found = FILE.read_text().strip()
     except OSError:
-        found = "ja"
-    return found if found in ACCEPT else "ja"
+        found = "en"
+    return found if found in ACCEPT else "en"
 
 
 def table(words):
     """いまの言語の対訳。日本語なら空"""
     now = lang()
     return {} if now == "ja" else {ja: others[LANGS.index(now)] for ja, others in words.items()}
+
+
+def m(*texts):
+    """端末や記録に出す文を、日本語、英語、韓国語、簡体字、繁体字から選ぶ"""
+    # 本体の文字だけの画面は、日本語などの字を出せない
+    plain = os.environ.get("TERM") == "linux" and sys.stderr.isatty()
+    return texts[1 if plain else ["ja", *LANGS].index(lang())]
 
 
 def t(text):
@@ -1735,8 +1822,6 @@ WORDS = {
     "調べています…": ["Checking…", "확인 중…", "正在检查…", "正在檢查…"],
     "確かめています…": ["Checking…", "확인 중…", "正在确认…", "正在確認…"],
     "確かめられません": ["Could not check", "확인할 수 없음", "无法确认", "無法確認"],
-    "新しい版があります": ["Update available", "새 버전 있음", "有新版本", "有新版本"],
-    "最新です": ["Up to date", "최신 버전", "已是最新", "已是最新"],
     "← 閉じて元の画面に戻る": ["← Close", "← 닫고 돌아가기", "← 关闭并返回", "← 關閉並返回"],
     "← 戻る": ["← Back", "← 뒤로", "← 返回", "← 返回"],
     "選ぶ": ["Choose", "선택", "选择", "選擇"],
@@ -1840,14 +1925,7 @@ WORDS = {
     "{0}\n電源を切らずにお待ちください。終わると再起動します。": [
         "{0}\nPlease do not turn off the power. It restarts at the end.", "{0}\n전원을 끄지 말고 기다려 주세요. 끝나면 다시 시작합니다.", "{0}\n请勿关闭电源。完成后会自动重启。", "{0}\n請勿關閉電源。完成後會自動重新啟動。"],
     "すでに最新です。": ["Already up to date.", "이미 최신 버전입니다.", "已经是最新版本。", "已經是最新版本。"],
-    "確認": ["Checking", "확인", "检查", "檢查"],
-    "必要なパッケージ (数分かかります)": ["Installing packages (a few minutes)", "필요한 패키지 설치 (몇 분 소요)", "安装所需软件包（需要几分钟）", "安裝所需套件（需要幾分鐘）"],
-    "いまの設定の控え": ["Backing up settings", "현재 설정 백업", "备份当前设置", "備份目前設定"],
-    "起動スクリプト": ["Installing the kiosk", "키오스크 설치", "安装启动脚本", "安裝啟動指令碼"],
-    "システム設定": ["Changing system settings", "시스템 설정", "系统设置", "系統設定"],
-    "片付け": ["Cleaning up", "정리", "清理", "清理"],
     "更新できませんでした。ネットワークを確かめてください": ["Could not update. Check the network", "업데이트하지 못했습니다. 네트워크를 확인하세요", "无法更新，请检查网络", "無法更新，請檢查網路"],
-    "別の導入か更新が動いています。終わるのを待ってから実行してください": ["Another update is running. Wait until it finishes", "다른 업데이트가 진행 중입니다. 끝난 후 다시 하세요", "另一个更新正在进行，请等待完成", "另一個更新正在進行，請等待完成"],
     "変えられませんでした": ["Could not change it", "변경하지 못했습니다", "无法更改", "無法變更"],
     "できませんでした。電源ボタンを長押しすると切れます": ["That did not work. Hold the power button to turn off", "실패했습니다. 전원 버튼을 길게 누르면 꺼집니다", "操作失败。长按电源按钮可关机", "操作失敗。長按電源按鈕可關機"],
     "うまくいきませんでした": ["Something went wrong", "문제가 발생했습니다", "操作失败", "操作失敗"],
@@ -1873,12 +1951,6 @@ WORDS = {
     "許可をやめる": ["Stop allowing", "허용 해제", "停止允许", "停止允許"],
     "このサイトのページを開き直します。": ["The page is reopened.", "페이지를 다시 엽니다.", "会重新打开页面。", "會重新開啟頁面。"],
     "変えています…": ["Changing…", "변경하는 중…", "正在更改…", "正在變更…"],
-    "変えませんでした: {0}": ["Not changed: {0}", "변경하지 않았습니다: {0}", "未更改：{0}", "未變更：{0}"],
-    "URL に空白が入っています": ["the URL contains a space", "URL에 공백이 있습니다", "URL 中有空格", "URL 中有空格"],
-    "https:// か http:// で始まる URL を入れてください": ["enter a URL that starts with https:// or http://", "https:// 또는 http://로 시작하는 URL을 입력하세요", "请输入以 https:// 或 http:// 开头的 URL", "請輸入以 https:// 或 http:// 開頭的 URL"],
-    "前の URL を覚えていません": ["there is no earlier URL", "이전 URL이 없습니다", "没有以前的 URL", "沒有以前的 URL"],
-    "前の URL を覚えられませんでした": ["could not save the earlier URL", "이전 URL을 저장하지 못했습니다", "无法保存以前的 URL", "無法儲存以前的 URL"],
-    "保存できませんでした": ["could not save", "저장하지 못했습니다", "无法保存", "無法儲存"],
     # Wi-Fi
     "強": ["strong", "강함", "强", "強"],
     "中": ["medium", "보통", "中", "中"],
@@ -2061,19 +2133,17 @@ import subprocess
 import sys
 import time
 import uuid
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+words = SourceFileLoader("words", "/usr/local/lib/kiosk/words").load_module()
+m = words.m
 
 RUN = Path("/run/kiosk-wifi")
 REQUEST, RESULT = RUN / "request", RUN / "result"
 SAVED = Path("/etc/NetworkManager/system-connections")
 TRIAL = Path("/run/NetworkManager/system-connections")  # 再起動で消える。つながるまではここに置く
-
-ENGLISH = os.environ.get("TERM") == "linux"  # 本体の文字画面は日本語を出せない
-
-
-def t(ja, en):
-    return en if ENGLISH else ja
-
 
 def nmcli(*args, wait=30):
     return subprocess.run(["nmcli", "--wait", str(wait), *args], capture_output=True, text=True,
@@ -2091,7 +2161,7 @@ def device():
     for name, kind in table("-f", "DEVICE,TYPE", "device"):
         if kind == "wifi":
             return name
-    sys.exit(t("Wi-Fi の機器が見つかりません", "No Wi-Fi device found"))
+    sys.exit(m("Wi-Fi の機器が見つかりません", "No Wi-Fi device found", "Wi-Fi 장치를 찾을 수 없습니다", "找不到 Wi-Fi 设备", "找不到 Wi-Fi 裝置"))
 
 
 def scan(dev):
@@ -2116,7 +2186,7 @@ def saved():
 
 
 def cancel():
-    print(t("何も変えていません。", "Nothing was changed."))
+    print(m("何も変えていません。", "Nothing was changed.", "아무것도 바꾸지 않았습니다.", "没有做任何更改。", "沒有做任何變更。"))
     sys.exit()
 
 
@@ -2129,16 +2199,20 @@ def ask(question):
 
 
 def ask_password(known, security):
-    print(t("パスワードは、打ち間違いに気づけるように、そのまま表示します。", "The password is shown as you type."))
+    print(m("パスワードは、打ち間違いに気づけるように、そのまま表示します。", "The password is shown as you type.", "비밀번호는 잘못 입력한 것을 알 수 있도록 그대로 표시됩니다.", "密码会直接显示，以便发现输入错误。", "密碼會直接顯示，以便發現輸入錯誤。"))
     while True:
-        password = ask(t("パスワード", "Password") + (t(" (前と同じなら Enter だけ)", " (Enter = same as before)") if known else "") + ": ")
+        password = ask(m("パスワード", "Password", "비밀번호", "密码", "密碼")
+                       + (m(" [前と同じ]", " [same as before]", " [이전과 같음]", " [与之前相同]", " [與之前相同]") if known else "") + ": ")
         if not password and known:
             return None
         if re.search(r"[^ -~]", password):
-            print(t("全角の文字など、使えない文字が入っています。", "Some characters cannot be used."))
+            print(m("全角の文字など、使えない文字が入っています。", "Some characters cannot be used.", "사용할 수 없는 문자가 있습니다.", "包含无法使用的字符。", "包含無法使用的字元。"))
         elif security != "sae" and not (8 <= len(password) <= 63 or re.fullmatch(r"[0-9A-Fa-f]{64}", password)):
-            print(t(f"長さが合いません ({len(password)} 文字)。8 文字から 63 文字のはずです。",
-                    f"Wrong length ({len(password)}). It must be 8 to 63 characters."))
+            print(m(f"長さが合いません ({len(password)} 文字)。8 文字から 63 文字のはずです。",
+                    f"Wrong length ({len(password)}). It must be 8 to 63 characters.",
+                    f"길이가 맞지 않습니다 ({len(password)}자). 8~63자여야 합니다.",
+                    f"长度不对（{len(password)} 个字符）。应为 8 到 63 个字符。",
+                    f"長度不對（{len(password)} 個字元）。應為 8 到 63 個字元。"))
         elif password:
             return password
 
@@ -2217,11 +2291,13 @@ def report():
     result = json.loads(RESULT.read_text())
     ssid = result["ssid"]
     if result["ok"]:
-        print(t(f"「{ssid}」につながりました。次からは自動でつながります。", f"Connected to {ssid}. It will connect automatically from now on."))
+        print(m(f"「{ssid}」につながりました。次からは自動でつながります。", f"Connected to {ssid}. It will connect automatically from now on.",
+                f"'{ssid}'에 연결되었습니다. 다음부터는 자동으로 연결됩니다.", f"已连接到“{ssid}”。以后会自动连接。", f"已連線到「{ssid}」。以後會自動連線。"))
     else:
-        print(t(f"「{ssid}」につながりませんでした。パスワードと電波を確かめてください。", f"Could not connect to {ssid}. Check the password and the signal."))
+        print(m(f"「{ssid}」につながりませんでした。パスワードと電波を確かめてください。", f"Could not connect to {ssid}. Check the password and the signal.",
+                f"'{ssid}'에 연결하지 못했습니다. 비밀번호와 신호를 확인하세요.", f"无法连接到“{ssid}”。请检查密码和信号。", f"無法連線到「{ssid}」。請檢查密碼和訊號。"))
         if result["back"]:
-            print(t("元の Wi-Fi に戻しました。", "Went back to the previous Wi-Fi."))
+            print(m("元の Wi-Fi に戻しました。", "Went back to the previous Wi-Fi.", "이전 Wi-Fi로 돌아갔습니다.", "已恢复原来的 Wi-Fi。", "已恢復原來的 Wi-Fi。"))
     sys.stdout.flush()  # SSH が切れていれば、ここで失敗して結果が残り、次に使ったときに出る
     RESULT.unlink()
     return result["ok"]
@@ -2229,21 +2305,21 @@ def report():
 
 def choose(found, known):
     for number, (ssid, (signal, _, used)) in enumerate(found.items(), 1):
-        level = t("強", "strong") if signal >= 70 else t("中", "medium") if signal >= 40 else t("弱", "weak")
-        note = t("  ← いまここ", "  <- connected") if used else t("  登録済み", "  saved") if ssid in known else ""
-        print(f"{number:3}) {ssid}  {t('電波', 'signal')} {level}{note}")
+        level = m("強", "strong", "강함", "强", "強") if signal >= 70 else m("中", "medium", "보통", "中", "中") if signal >= 40 else m("弱", "weak", "약함", "弱", "弱")
+        note = m("  ← いまここ", "  <- connected", "  ← 연결됨", "  ← 已连接", "  ← 已連線") if used else m("  登録済み", "  saved", "  저장됨", "  已保存", "  已儲存") if ssid in known else ""
+        print(f"{number:3}) {ssid}  {m('電波', 'signal', '신호', '信号', '訊號')} {level}{note}")
     if not found:
-        print(t("Wi-Fi が見つかりません。", "No Wi-Fi networks found."))
-    print(t("  0) ここにない名前を入れる (名前を隠した Wi-Fi、行き先の Wi-Fi など)", "  0) Type another name (hidden, or for another place)"))
+        print(m("Wi-Fi が見つかりません。", "No Wi-Fi networks found.", "Wi-Fi를 찾을 수 없습니다.", "找不到 Wi-Fi。", "找不到 Wi-Fi。"))
+    print(m("  0) ここにない名前を入れる (名前を隠した Wi-Fi、行き先の Wi-Fi など)", "  0) Type another name (hidden, or for another place)", "  0) 다른 이름 입력 (숨긴 Wi-Fi, 다른 장소의 Wi-Fi 등)", "  0) 输入其他名称（隐藏的 Wi-Fi、其他地点的 Wi-Fi 等）", "  0) 輸入其他名稱（隱藏的 Wi-Fi、其他地點的 Wi-Fi 等）"))
     while True:
-        answer = ask(t("番号 (やめるなら Enter だけ): ", "Number (Enter = cancel): ")).strip()
+        answer = ask(m("番号 [やめる]: ", "Number [cancel]: ", "번호 [취소]: ", "编号 [取消]: ", "編號 [取消]: ")).strip()
         if not answer:
             cancel()
         if answer == "0":
-            ssid = ask(t("Wi-Fi の名前: ", "Wi-Fi name: "))
+            ssid = ask(m("Wi-Fi の名前: ", "Wi-Fi name: ", "Wi-Fi 이름: ", "Wi-Fi 名称: ", "Wi-Fi 名稱: "))
             if 1 <= len(ssid.encode()) <= 32:
                 return ssid
-            print(t("名前の長さが合いません。", "The name is empty or too long."))
+            print(m("名前の長さが合いません。", "The name is empty or too long.", "이름의 길이가 맞지 않습니다.", "名称长度不对。", "名稱長度不對。"))
         elif answer.isdecimal() and int(answer) <= len(found):
             return list(found)[int(answer) - 1]
 
@@ -2254,6 +2330,13 @@ def busy():
 
 def country_is_set():
     return subprocess.run(["raspi-config", "nonint", "get_wifi_country"], capture_output=True).returncode == 0
+
+
+def usual_country():
+    """使う国を聞くときの最初の値。言語の国か、OS の地域"""
+    # Raspberry Pi OS の地域は、変えなければ誰でもイギリスなので、国が決まる言語ならそちらを使う
+    place = re.search(r"_([A-Z]{2})", f"{os.environ.get('LC_ALL')} {os.environ.get('LANG')}")
+    return {"ja": "JP", "ko": "KR", "zh-Hans": "CN", "zh-Hant": "TW"}.get(words.lang()) or (place[1] if place else "GB")
 
 
 def set_country(country):
@@ -2283,7 +2366,7 @@ def finished():
 
 def page_list():
     if not country_is_set():
-        set_country("JP")
+        set_country(usual_country())
     nmcli("radio", "wifi", "on")
     known = saved()
     names = {"": "open", "wpa-psk": "psk", "sae": "sae", "eap": "eap"}
@@ -2315,16 +2398,18 @@ def page_join(want):
 
 def main():
     if busy():
-        sys.exit(t("いま、つなぎ替えている途中です。1 分ほど待ってからやり直してください。", "Already connecting. Try again in a minute."))
+        sys.exit(m("いま、つなぎ替えている途中です。1 分ほど待ってからやり直してください。", "Already connecting. Try again in a minute.", "지금 연결을 바꾸는 중입니다. 1분쯤 후 다시 하세요.", "正在切换连接，请等待约 1 分钟后重试。", "正在切換連線，請等待約 1 分鐘後重試。"))
     RUN.mkdir(exist_ok=True)
     if RESULT.exists():  # 前回、途中で SSH が切れて見られなかった結果
-        print(t("前回の結果: ", "Last time: "), end="")
+        print(m("前回の結果: ", "Last time: ", "지난번 결과: ", "上次的结果: ", "上次的結果: "), end="")
         report()
     if not country_is_set():
-        set_country(ask(t("Wi-Fi を使う国 (日本なら Enter だけ): ", "Country code (Enter = JP): ")).strip().upper() or "JP")
+        question = m("Wi-Fi を使う国 (JP、US などの 2 文字)", "Country where you use the Wi-Fi (two letters, such as US or JP)", "Wi-Fi를 사용할 국가 (KR, US 등 두 글자)",
+                     "使用 Wi-Fi 的国家或地区（CN、US 等两个字母）", "使用 Wi-Fi 的國家或地區（TW、US 等兩個字母）")
+        set_country(ask(f"{question} [{usual_country()}]: ").strip().upper() or usual_country())
     nmcli("radio", "wifi", "on")
     dev = device()
-    print(t("Wi-Fi を探しています...", "Looking for Wi-Fi..."))
+    print(m("Wi-Fi を探しています...", "Looking for Wi-Fi...", "Wi-Fi를 찾는 중...", "正在搜索 Wi-Fi...", "正在搜尋 Wi-Fi..."))
     found = scan(dev)
     known = saved()
     ssid = choose(found, known)
@@ -2332,8 +2417,10 @@ def main():
     far = ssid not in found
     security = security_of(found.get(ssid, (0, "WPA2", False))[1].split())
     if security == "eap":
-        sys.exit(t("会社や学校向けの Wi-Fi (ユーザー名を入れるもの) には、ここではつなげません。sudo nmtui を使ってください。",
-                   "This Wi-Fi needs a user name. Use sudo nmtui instead."))
+        sys.exit(m("会社や学校向けの Wi-Fi (ユーザー名を入れるもの) には、ここではつなげません。sudo nmtui を使ってください。",
+                   "This Wi-Fi needs a user name. Use sudo nmtui instead.",
+                   "사용자 이름이 필요한 Wi-Fi입니다. sudo nmtui를 사용하세요.",
+                   "此 Wi-Fi 需要用户名。请使用 sudo nmtui。", "此 Wi-Fi 需要使用者名稱。請使用 sudo nmtui。"))
     known = known.get(ssid)
     password = ask_password(known, security) if security else ""
     if password is None:
@@ -2343,30 +2430,35 @@ def main():
         text = profile(name, ssid, security, password, far)
 
     if far:
-        print(t("この名前の Wi-Fi は、いま見つかりません。", "This Wi-Fi is not visible now."))
-        print(t("  1) 登録だけしておく。電波が届く場所で、自動でつながります", "  1) Save only. It will connect automatically when in range"))
-        print(t("  2) 名前を隠した Wi-Fi として、いまつなぐ", "  2) Connect now, as a hidden Wi-Fi"))
-        while (answer := ask(t("番号: ", "Number: ")).strip()) not in ("1", "2"):
+        print(m("この名前の Wi-Fi は、いま見つかりません。", "This Wi-Fi is not visible now.", "이 이름의 Wi-Fi는 지금 보이지 않습니다.", "目前找不到这个名称的 Wi-Fi。", "目前找不到這個名稱的 Wi-Fi。"))
+        print(m("  1) 登録だけしておく。電波が届く場所で、自動でつながります", "  1) Save only. It will connect automatically when in range", "  1) 저장만 하기. 신호가 닿는 곳에서 자동으로 연결됩니다", "  1) 仅保存。在信号范围内会自动连接", "  1) 僅儲存。在訊號範圍內會自動連線"))
+        print(m("  2) 名前を隠した Wi-Fi として、いまつなぐ", "  2) Connect now, as a hidden Wi-Fi", "  2) 숨긴 Wi-Fi로 지금 연결", "  2) 作为隐藏的 Wi-Fi 立即连接", "  2) 作為隱藏的 Wi-Fi 立即連線"))
+        while (answer := ask(m("番号: ", "Number: ", "번호: ", "编号: ", "編號: ")).strip()) not in ("1", "2"):
             pass
         if answer == "1":
             if text and not register(name, ssid, text):
-                sys.exit(t("登録できませんでした。", "Could not save it."))
-            print(t(f"「{ssid}」を登録しました。", f"Saved {ssid}."))
+                sys.exit(m("登録できませんでした。", "Could not save it.", "저장하지 못했습니다.", "无法保存。", "無法儲存。"))
+            print(m(f"「{ssid}」を登録しました。", f"Saved {ssid}.", f"'{ssid}'을(를) 저장했습니다.", f"已保存“{ssid}”。", f"已儲存「{ssid}」。"))
             return
 
     signal.signal(signal.SIGHUP, signal.SIG_IGN)  # ここで SSH が切れても、裏の仕事は必ず始める
     try:
-        print(t(f"「{ssid}」につないでいます (最長で数分)...", f"Connecting to {ssid} (up to a few minutes)..."))
-        if not ENGLISH:
-            print("SSH が切れても、続きは裏で動きます。だめなら元の Wi-Fi に戻します。"
-                  f"1〜2 分待って {socket.gethostname()}.local に入り直してください。")
+        print(m(f"「{ssid}」につないでいます (最長で数分)...", f"Connecting to {ssid} (up to a few minutes)...",
+                f"'{ssid}'에 연결하는 중 (최대 몇 분)...", f"正在连接“{ssid}”（最多几分钟）...", f"正在連線「{ssid}」（最多幾分鐘）..."))
+        me = f"{socket.gethostname()}.local"
+        if os.environ.get("TERM") != "linux":
+            print(m(f"SSH が切れても、続きは裏で動きます。だめなら元の Wi-Fi に戻します。1〜2 分待って {me} に入り直してください。",
+                    f"If SSH disconnects, it goes on in the background, and goes back to the previous Wi-Fi if it fails. Log in to {me} again in 1 or 2 minutes.",
+                    f"SSH가 끊겨도 뒤에서 계속됩니다. 실패하면 이전 Wi-Fi로 돌아갑니다. 1~2분 후 {me}에 다시 접속하세요.",
+                    f"即使 SSH 断开，也会在后台继续。如果失败，会恢复原来的 Wi-Fi。请等待 1 到 2 分钟后重新登录 {me}。",
+                    f"即使 SSH 斷線，也會在背景繼續。如果失敗，會恢復原來的 Wi-Fi。請等待 1 到 2 分鐘後重新登入 {me}。"))
         sys.stdout.flush()
     except OSError:
         pass
     start(dev, name, ssid, text)
     signal.signal(signal.SIGHUP, signal.SIG_DFL)
     if not finished():
-        sys.exit(t("途中で止まりました。もう一度やり直してください。", "It stopped unexpectedly. Please try again."))
+        sys.exit(m("途中で止まりました。もう一度やり直してください。", "It stopped unexpectedly. Please try again.", "도중에 멈췄습니다. 다시 시도하세요.", "中途停止了，请重试。", "中途停止了，請重試。"))
     if not report():
         sys.exit(1)
 
@@ -2385,7 +2477,7 @@ elif sys.argv[1:] == ["forget"]:
             nmcli("connection", "delete", "uuid", number)
     print(json.dumps({"error": "登録した Wi-Fi を消せませんでした"} if saved() else {}))
 elif sys.argv[1:]:
-    sys.exit("kiosk wifi だけで使います")
+    sys.exit(m("kiosk wifi だけで使います", "Use kiosk wifi alone", "kiosk wifi만 입력하세요", "请只输入 kiosk wifi", "請只輸入 kiosk wifi"))
 else:
     main()
 EOF
@@ -2534,8 +2626,8 @@ def set_url(url):
     done = run("sudo", "-n", f"{LIB}/url", text=url + "\n")
     if done.returncode == 0:
         return {}
-    reason = re.search(r"^変えませんでした: (.*)", done.stderr, re.M)
-    return {"error": ["変えませんでした: {0}", reason[1]] if reason else "変えられませんでした"}
+    reason = done.stderr.strip().rpartition("\n")[2]
+    return {"error": reason if reason and not reason.startswith("sudo:") else "変えられませんでした"}
 
 
 revert = None  # 画面を試しに変えている間の、元に戻す手順
@@ -2600,17 +2692,15 @@ def update():
         done = subprocess.run(["kiosk", "update"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
     text = UPDATE.read_text()
     if done.returncode:
-        reason = re.search(r"^理由: (.*)", text, re.M)
-        # 訳のない理由は、日本語のときだけそのまま出す
-        known = reason and (browser.words.lang() == "ja" or reason[1] in browser.words.WORDS)
-        return {"error": reason[1] if known else "更新できませんでした。ネットワークを確かめてください"}
-    return {"latest": "すでに最新です" in text}
+        reason = re.search(r"^== [^\[\n]+\[.*\n[^:]+: (.*)", text, re.M)  # setup.sh の「失敗しました」の次の行
+        return {"error": reason[1] if reason else "更新できませんでした。ネットワークを確かめてください"}
+    return {"latest": "\n== [" not in text}  # 1 つも進めずに終わったなら、もう最新
 
 
 def latest():
     """新しい版があるか。開くのを待たせないよう、ページが後から聞く"""
     done = run("kiosk", "update", "check")
-    return {"text": "確かめられません" if done.returncode else "新しい版があります" if "新しい" in done.stdout else "最新です"}
+    return {"text": "確かめられません" if done.returncode else done.stdout.strip()}
 
 
 def update_step():
@@ -2700,7 +2790,7 @@ def answer(request, answers):
     try:
         result = ACTIONS[request["do"]](*request["with"])
     except Exception as e:
-        print(f"設定ページ: {request['do']} に失敗しました ({type(e).__name__})", flush=True)  # 中身は秘密を含みうる
+        print(browser.words.m(f"設定ページ: {request['do']} に失敗しました ({type(e).__name__})", f"Settings page: {request['do']} failed ({type(e).__name__})", f"설정 페이지: {request['do']} 실패 ({type(e).__name__})", f"设置页面：{request['do']} 失败（{type(e).__name__}）", f"設定頁面：{request['do']} 失敗（{type(e).__name__}）"), flush=True)  # 中身は秘密を含みうる
         result = {"error": "うまくいきませんでした"}
     answers.put((request["id"], result))
 
@@ -3299,11 +3389,12 @@ write_identity() {
 # 起動のたびに動く。microSD を複製したり挿し替えたりして、前と違うラズパイで起動したら、
 # 名前、SSH の鍵、端末の識別番号を新しくして、1 回だけ再起動する
 
+. /usr/local/lib/kiosk/say
 SEEN=/var/lib/kiosk/serial # 前に起動したラズパイの番号
 umask 077
 
 me=$(tr -d '\0' 2>/dev/null </proc/device-tree/serial-number)
-[[ $me =~ ^[0-9a-f]{8,}$ ]] || { echo "本体の番号を読めないので、何も変えません"; exit 0; }
+[[ $me =~ ^[0-9a-f]{8,}$ ]] || { m "本体の番号を読めないので、何も変えません" "Could not read the serial number. Nothing was changed" "본체 번호를 읽을 수 없어 아무것도 바꾸지 않습니다" "无法读取本机编号，未做任何更改" "無法讀取本機編號，未做任何變更"; exit 0; }
 before=$(cat $SEEN 2>/dev/null)
 [ "$before" != "$me" ] || exit 0
 
@@ -3330,7 +3421,7 @@ sync
 [ "$(cat $SEEN)" = "$me" ] || exit 1 # 書けていないのに再起動を繰り返さないように
 
 if [ -n "$before" ]; then
-  echo "前と違うラズパイなので、名前と鍵を新しくしました: $(cat /etc/hostname)"
+  m "前と違うラズパイなので、名前と鍵を新しくしました: $(cat /etc/hostname)" "This is a different Raspberry Pi, so it has a new name and new keys: $(cat /etc/hostname)" "이전과 다른 라즈베리 파이이므로 이름과 키를 새로 만들었습니다: $(cat /etc/hostname)" "这是另一台树莓派，已更新名称和密钥：$(cat /etc/hostname)" "這是另一台樹莓派，已更新名稱和金鑰：$(cat /etc/hostname)"
   systemctl --no-block reboot
   sleep 60 # 再起動が始まるまで、ほかのサービスを始めさせない
 fi
@@ -3494,7 +3585,7 @@ OURS='^(video=HDMI-A-[12]:.*|quiet|loglevel=.*|consoleblank=.*)$'
 set_cmdline() {
   local line word words kept=()
   line=$(head -n1 "$CMDLINE")
-  [[ $line == *root=* ]] || die "$CMDLINE の中身が想定と違います"
+  [[ $line == *root=* ]] || die "$(m "$CMDLINE の中身が想定と違います" "$CMDLINE is not in the expected form" "$CMDLINE 내용이 예상과 다릅니다" "$CMDLINE 的内容与预期不符" "$CMDLINE 的內容與預期不符")"
   read -ra words <<<"$line"
   for word in "${words[@]}"; do
     [[ $word =~ $OURS ]] || kept+=("$word")

@@ -21,7 +21,7 @@ curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/make-sd.sh
 > **What has been tested**: preparing the microSD on a Mac, setup, Wi-Fi, USB camera, power button and landscape display, all on a real Raspberry Pi 5. TV remotes (HDMI-CEC), HDMI audio, portrait display and the Pi 4 have not been tested on real hardware yet. Automatic recovery was tested in a virtual environment.
 
 > [!NOTE]
-> **Languages**: the screens on the TV are available in English, Japanese, Korean, and Simplified and Traditional Chinese. So are the questions of `make-sd.sh`. The messages of `setup.sh` and most `kiosk` commands are in Japanese only for now.
+> **Languages**: the screens on the TV, `make-sd.sh`, `setup.sh` and the `kiosk` commands are available in English, Japanese, Korean, and Simplified and Traditional Chinese.
 
 **Contents**: [Set up](#set-up) | [Settings on the TV](#settings-on-the-tv) | [Connect to Wi-Fi](#connect-to-wi-fi) | [Change the URL](#change-the-url) | [Show your own pages from the microSD](#show-your-own-pages-from-the-microsd) | [Use the Raspberry Pi from a page (API)](#use-the-raspberry-pi-from-a-page-api) | [Rotate the screen](#rotate-the-screen) | [Update](#update) | [Copy to more devices](#copy-to-more-devices) | [Undo](#undo) | [Troubleshooting](#troubleshooting) | [How it works](#how-it-works)
 
@@ -64,7 +64,7 @@ If you just press Enter, the value in `[ ]` is used. It is what your Mac is set 
 
 | Question | Answer |
 | --- | --- |
-| Language | Language of the next questions and of the screens on the TV: `1` Japanese, `2` English, `3` Korean, `4` Simplified Chinese, `5` Traditional Chinese |
+| Language | Language of the next questions, the screens on the TV and the `kiosk` commands: `1` Japanese, `2` English, `3` Korean, `4` Simplified Chinese, `5` Traditional Chinese |
 | URL | URL to open. `-` opens [your own pages on the microSD](#show-your-own-pages-from-the-microsd) |
 | Rotation | `0` landscape, `90` portrait, `270` portrait upside down |
 | Wi-Fi name | The network your Mac is on is filled in. `-` for Ethernet |
@@ -100,7 +100,7 @@ curl -fLO https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/setup.sh
 bash setup.sh       # portrait: bash setup.sh 90 (270 if it is upside down)
 ```
 
-It asks for the URL to open (表示する URL). Type it and press Enter. At the end the Raspberry Pi restarts by itself and opens the page in full screen.
+It asks for the language and the URL to open. If you just press Enter, the value in `[ ]` is used. At the end the Raspberry Pi restarts by itself and opens the page in full screen.
 
 If something fails or SSH disconnects, the settings it changed are put back automatically. Run the same command again.
 
@@ -126,7 +126,7 @@ It also shows the name of the device, the network, the IP address, the free spac
 
 - Your page stays open behind the settings. Press Back to return to where you were. The settings also close after 5 minutes without a key press
 - **Screen off at night**: stops the video signal. Press a key to turn the screen on for 10 minutes. It does not turn off until the clock has been set from the internet
-- **Language**: changes the settings page, the how-to page and the power menu. Sites are also told that you prefer this language, from the next time they are opened. The first language is chosen in `make-sd.sh`
+- **Language**: changes the settings page, the how-to page, the power menu and the `kiosk` commands. Sites are also told that you prefer this language, from the next time they are opened. The first language is chosen in `make-sd.sh` or `setup.sh`
 - **Clear browser data**: if an old version of a page does not go away, choose **Clear cache only**. You stay logged in. Clearing everything also removes cookies, logins, and data that pages saved on the device (IndexedDB, OPFS and so on). Neither changes the URL, Wi-Fi or other settings
 - **Factory reset**: removes the URL (and the earlier ones), saved Wi-Fi networks, logins, resolution, text size, night setting and volume, and restarts. The name, language, rotation and the contents of `public_html` stay
 - If `sudo` needs a password on your device, only the update does not work here. Use `kiosk update` over SSH
@@ -158,7 +158,7 @@ Choose a network by number and enter the password. From then on it connects auto
 
 - **Over SSH**: changing the network can disconnect SSH. The rest runs in the background, so wait a minute or two and log in again. Run `kiosk wifi` again to see the result
 - **Save a network for another place**: choose `0`, enter the name and password, and choose to save only. It connects automatically when you switch it on in range
-- **If you cannot log in over SSH**: connect a keyboard and use the same command in [maintenance mode](#maintenance-mode)
+- **If you cannot log in over SSH**: connect a keyboard and use the same command in [maintenance mode](#maintenance-mode). The messages are in English there, because the text screen cannot show the other languages
 
 ### Connect before the setup
 
@@ -325,8 +325,8 @@ Goes back to the state before the first setup, no matter how many times you upda
 | Problem | What to do |
 |---|---|
 | You want to see the state | `kiosk status` shows the model, temperature, power, video, camera and recent logs |
-| Video or audio breaks up in a call | If the UDP overflow count (UDP あふれ) in `kiosk status` goes up after a call, the device cannot keep up. If it stays 0, suspect the network |
-| The camera does not work | If no name is shown under the camera (カメラ) in `kiosk status`, the Raspberry Pi cannot find it. Plug it directly and fully into a USB port, or use a cable that carries data |
+| Video or audio breaks up in a call | If the number of dropped UDP packets in `kiosk status` goes up after a call, the device cannot keep up. If it stays 0, suspect the network |
+| The camera does not work | If no name is shown under Cameras in `kiosk status`, the Raspberry Pi cannot find it. Plug it directly and fully into a USB port, or use a cable that carries data |
 | The page keeps reopening | See the reason with `journalctl -b -t kiosk` |
 | The screen is black, or no page appears | Check the network and the URL. The page appears as soon as it can connect |
 | Portrait is upside down | `kiosk rotate 270` (if you already use 270, `90`) |
