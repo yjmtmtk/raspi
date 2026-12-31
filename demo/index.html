@@ -34,12 +34,12 @@ button{cursor:pointer;padding:6px 14px;background:var(--deep)}
 #dock svg{width:46px;height:46px}
 #dock .on::after{content:"";width:5px;height:5px;border-radius:50%;background:#fff}
 @media(hover:hover){#dock button:hover::before{content:attr(aria-label);position:absolute;bottom:calc(100% + 12px);left:50%;translate:-50%;white-space:nowrap;background:#2b2d33;color:#fff;font-size:13px;padding:3px 10px;border-radius:7px}.home #terminal:hover::before{display:none}#dock:has(#imager:hover) .tip{visibility:hidden}}
-#dock .tip{display:none;position:absolute;bottom:calc(100% + 18px);left:50%;translate:-50%;white-space:nowrap;background:#fff;color:#1b1b1f;font-size:16px;font-weight:800;padding:9px 16px;border-radius:12px;box-shadow:0 4px 14px #0006;animation:tip 1.2s ease-in-out .3s infinite alternate}
-#dock .tip::after{content:"";position:absolute;top:calc(100% - 1px);left:50%;translate:-50%;border:9px solid transparent;border-top-color:#fff;border-bottom:0}
-.home #dock .tip{display:block}
+.tip{position:absolute;bottom:calc(100% + 18px);left:50%;translate:-50%;white-space:nowrap;background:#fff;color:#1b1b1f;font-size:16px;font-weight:800;padding:9px 16px;border-radius:12px;box-shadow:0 4px 14px #0006;animation:tip 1.2s ease-in-out .3s infinite alternate}
+.tip::after{content:"";position:absolute;top:calc(100% - 1px);left:50%;translate:-50%;border:9px solid transparent;border-top-color:#fff;border-bottom:0}
+#dock .tip{display:none}.home:not(.imaging) #dock .tip{display:block}
 @keyframes tip{to{transform:translateY(7px)}}
 .home .win{visibility:hidden;animation:none}
-.home #dock .next{background:#ffffff4d}
+.home:not(.imaging) #dock .next{background:#ffffff4d}
 #plug{grid-area:dock;justify-self:end;align-self:end;display:flex;align-items:center;gap:10px;background:#fff;color:#1b1b1f;font-weight:800;font-size:15px;line-height:1.35;text-align:left;padding:9px 14px 9px 10px;border-radius:14px;box-shadow:0 4px 14px #0006;animation:pop .35s cubic-bezier(.2,1.5,.5,1),tip 1.2s ease-in-out .8s 6 alternate}
 #plug svg{width:130px;flex:none}
 #plug .sd{animation:slot 2.4s ease-in-out infinite}
@@ -47,6 +47,15 @@ button{cursor:pointer;padding:6px 14px;background:var(--deep)}
 @keyframes slot{0%,15%{transform:none}45%,100%{transform:translateX(16px)}}
 @keyframes lit{0%{fill:#3a3c44}55%,100%{fill:#c4e86b}}
 @media(max-width:899px){#dock:has(~#plug:not([hidden])){display:none!important}}
+#written{z-index:1;display:none;grid-area:win;place-self:center;width:min(100%,430px);background:#fff;color:#1b1b1f;color-scheme:light;border-radius:12px;box-shadow:0 6px 24px #0007}
+.imaging #written{display:grid}.imaging #dock button{opacity:1}
+#written .bar{border-radius:12px 12px 0 0}
+#written h2{margin:12px 18px 4px;font-size:20px;color:var(--red)}
+#written dl{margin:0 18px;display:grid;grid-template-columns:auto 1fr;gap:3px 14px;font-size:14px}
+#written dt{color:#5c5f68}#written dd{white-space:nowrap;margin:0;font-weight:800}
+#finish{justify-self:end;margin:10px 18px 16px;padding:6px 22px;background:var(--red);color:#fff;font-weight:800;position:relative}
+#finish .tip{bottom:auto;top:calc(100% + 28px);left:auto;right:-6px;translate:none;color:#1b1b1f}
+#finish .tip::after{top:auto;bottom:calc(100% - 1px);left:auto;right:46px;translate:none;border:9px solid transparent;border-bottom-color:#fff;border-top:0}
 @media(max-width:699px){
 .desk{grid-template:"cards" auto "win" minmax(0,1fr) "dock" auto/minmax(0,1fr);padding:8px;gap:6px}
 .win:has(~#plug:not([hidden])){min-height:120px}
@@ -56,7 +65,7 @@ button{cursor:pointer;padding:6px 14px;background:var(--deep)}
 .home .win{display:none}
 }
 @media(max-width:699px) and (max-height:820px){.desk:not(.home) #dock{display:none}}
-@media(prefers-reduced-motion:reduce){.card,.win,#dock .tip,#plug,#plug *{animation:none!important}}
+@media(prefers-reduced-motion:reduce){.card,.win,.tip,#plug,#plug *{animation:none!important}}
 .win{grid-area:win;transform-origin:50% 100%;animation:open .28s ease-out;min-height:180px;background:var(--term);border-radius:12px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 6px 24px #0007}
 .bar{flex:none;height:30px;background:#33353c;display:flex;align-items:center;gap:7px;padding:0 12px;font-size:13px;color:#c9ccd4}
 .bar i{width:11px;height:11px;border-radius:50%;background:#ff5f57}.bar i+i{background:#febc2e}.bar i+i+i{background:#28c840;margin-right:auto}
@@ -110,7 +119,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
 .pad .lime:enabled{background:var(--leaf);color:#1c2500;font-weight:800}
 #say{margin:0;font-size:14px;min-height:42px;flex:none}
 @media(min-width:700px){.pad{max-width:560px;width:100%;margin:auto}}
-@media(max-width:699px){.app:has(#tv-view:not([hidden]),#desk:not(.home)) header p{display:none}nav a{font-size:13px;gap:4px}nav b{width:18px;height:18px;font-size:11px}h1{font-size:21px}:lang(en) h1{font-size:20px}}
+@media(max-width:699px){.app:has(#tv-view:not([hidden]),#desk:not(.home)) header p{display:none}#written dl{font-size:13px}nav a{font-size:13px;gap:4px}nav b{width:18px;height:18px;font-size:11px}h1{font-size:21px}:lang(en) h1{font-size:20px}}
 </style>
 </head>
 <body>
@@ -124,6 +133,12 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
   <main id="mac-view">
   <div class="desk home" id="desk" role="group" aria-label="Mac のデスクトップ">
   <div id="cards" aria-live="polite"></div>
+  <section id="written" aria-label="Raspberry Pi Imager">
+    <div class="bar"><i></i><i></i><i></i><span>Raspberry Pi Imager</span></div>
+    <h2>Write complete!</h2>
+    <dl><dt>Device</dt><dd>Raspberry Pi 5</dd><dt>OS</dt><dd>Raspberry Pi OS Lite (64-bit)</dd><dt>Storage</dt><dd>microSD (31GB)</dd></dl>
+    <button type="button" id="finish">FINISH<span class="tip">FINISH をクリックして</span></button>
+  </section>
   <section class="win" aria-label="ターミナル">
     <div class="bar"><i></i><i></i><i></i><span>ターミナル</span></div>
     <pre id="out" aria-live="polite" tabindex="0"></pre>

@@ -11,7 +11,8 @@ const EN = {
   "設定を開く": "Open settings", "戻るを 5 回": "Back 5 times", "全体を見る": "Fit", "大きく見る": "Zoom in",
   "使ってみる（GitHub の手順へ）": "Set up your own (guide on GitHub)",
 
-  "Raspberry Pi Imager で OS を書いた microSD を、Mac に挿したところです。": "A microSD with the OS, written by Raspberry Pi Imager, is in your Mac.",
+  "Raspberry Pi Imager で、microSD に OS を書き終わったところです。": "Raspberry Pi Imager has just written the OS to a microSD.", "FINISH をクリックして": "Click FINISH",
+  "microSD は自動で取り出されます。一度抜いて挿し直すと、bootfs という名前で出ます。": "It ejects the microSD. Take it out and insert it again, and it appears as bootfs.",
   "Raspberry Pi Imager は、microSD に OS を書くアプリです。ここでは、もう書いてあります。": "Raspberry Pi Imager writes the OS to a microSD. It is already done here.",
   "テレビに出る言葉も、この言語になります。": "The TV will use this language too.",
   "テレビに出したいページです。自分で作ったページを置くなら、そのまま Enter。": "The page to show on the TV. To use pages you made yourself, just press Enter.",
