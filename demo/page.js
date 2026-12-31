@@ -64,22 +64,32 @@ async function eject() {
   $("cards").replaceChildren();
 }
 
-function home(on) {
+function home(on, imaging = false) {
   $("desk").classList.toggle("home", on);
+  $("desk").classList.toggle("imaging", imaging);
   $("terminal").classList.toggle("on", !on);
-  $("terminal").disabled = $("imager").disabled = !on;
+  $("imager").classList.toggle("on", imaging);
+  $("terminal").disabled = $("imager").disabled = !on || imaging;
 }
 
-// ターミナルをクリックするのを待つ
+// Raspberry Pi Imager が書き終わった所から始める
 function ready() {
   run++;
   waiting = null;
   $("out").replaceChildren();
   $("text").value = "";
   $("plug").hidden = true;
+  home(true, true);
+  $("cards").replaceChildren();
+  choices("Raspberry Pi Imager で、microSD に OS を書き終わったところです。", []);
+}
+
+// 書き終わった microSD は、Imager が自動で取り出す。挿し直してから、ターミナルをクリックするのを待つ
+async function finish() {
   home(true);
+  choices("microSD は自動で取り出されます。一度抜いて挿し直すと、bootfs という名前で出ます。", []);
+  await later(900);
   insert();
-  choices("Raspberry Pi Imager で OS を書いた microSD を、Mac に挿したところです。", []);
 }
 
 async function start() {
@@ -107,6 +117,7 @@ async function start() {
 }
 
 $("form").addEventListener("submit", e => { e.preventDefault(); reply($("text").value); });
+$("finish").addEventListener("click", finish);
 $("terminal").addEventListener("click", start);
 $("imager").addEventListener("click", () => $("hint").textContent = u("Raspberry Pi Imager は、microSD に OS を書くアプリです。ここでは、もう書いてあります。"));
 
