@@ -6,7 +6,7 @@ Raspberry Pi を、電源を入れるだけで決めた Web ページを全画�
 
 Mac で microSD を準備して、ラズパイに挿すだけです。
 
-**[ブラウザで試す](https://yjmtmtk.github.io/raspi-kiosk/)**: 質問に答えて、テレビに出る画面まで見られます。microSD には何も書きません。
+**[ブラウザで試す](https://yjmtmtk.github.io/raspi-kiosk/?ui=ja)**: 質問に答えて、テレビに出る画面まで見られます。microSD には何も書きません。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/make-sd.sh | bash
