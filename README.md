@@ -38,16 +38,16 @@ curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi/main/make-sd.sh | bas
    curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi/main/make-sd.sh | bash
    ```
 
-   画面の言語、URL、向き、Wi-Fi、名前、後から SSH で入れるようにするか、[ページを置く領域の大きさ](#大きいファイルを置けるようにする)を聞かれます。名前と SSH のほかは Mac に保存するので、2 枚目からは Enter を押すだけです
+   画面の言語、URL、向き、Wi-Fi、後から SSH で入れるようにするか、[ページを置く領域の大きさ](#大きいファイルを置けるようにする)を聞かれます。SSH のほかは Mac に保存するので、2 枚目からは Enter を押すだけです
 
    Wi-Fi の名前は、Mac がつながっているものが最初から入ります。有線 LAN なら `-` を入れます。パスワードは、打ち間違いに気づけるように、打った文字をそのまま表示します。違うパスワードを入れたときは、ラズパイの画面に「Cannot connect to the internet」と出るので、手順 2 からやり直してください
 3. microSD をラズパイに挿し、画面をつないで電源を入れます。ラズパイが最新の `setup.sh` を取ってきて実行し、10 分ほどで、ひとりでにキオスクになります。進み具合は画面に出ます
 
 microSD に入るのは、答えた内容と「最初の起動で `setup.sh` を取ってきて実行する」という指示だけです。前に作った microSD でも、電源を入れた時点の最新版が入ります。入れるものや設定を変えるときは、`setup.sh` だけを直します。
 
-**同じ場所で 2 台以上使うとき**: 名前を空のままにすると、`kiosk-1a2b3c` のように 1 台ごとに違う名前が自動で付きます（Imager で名前を空にしたときも同じです）。自分で決めるときは、1 台ずつ違う名前にしてください。後から変えるときは `sudo raspi-config nonint do_hostname 新しい名前` を実行して、再起動します。
+中に入るときは `ssh pi@名前.local` です。名前は `kiosk-1a2b3c` のように 1 台ごとに自動で付き、導入中の画面と[設定ページ](#テレビの画面で設定する)に出ます。Mac の SSH の鍵で入れるので、パスワードはいりません。人に渡しきる端末では、`make-sd.sh` の質問に `n` と答えると、SSH を止めて鍵も入れません。後から入れるようにするには、microSD を作り直します。導入に失敗したときは、microSD の `kiosk-log.txt` に記録が残ります。
 
-中に入るときは `ssh pi@名前.local` です。名前は、導入中の画面と `kiosk status` に出ます。Mac の SSH の鍵で入れるので、パスワードはいりません。人に渡しきる端末では、`make-sd.sh` の質問に `n` と答えると、SSH を止めて鍵も入れません。後から入れるようにするには、microSD を作り直します。導入に失敗したときは、microSD の `kiosk-log.txt` に記録が残ります。
+名前を変えるときは、中に入って `sudo raspi-config nonint do_hostname 新しい名前` を実行し、再起動します。
 
 Wi-Fi のパスワードは、導入が終わるまで microSD に、その後も Mac の `~/.config/raspi-kiosk/settings` に、そのままの文字で残ります。
 
