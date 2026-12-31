@@ -13,7 +13,7 @@ async function makeSd(io, mac) {
   };
   const print = (text = "") => io.print(text);
   const say = (ja, into) => print(m(ja, into));
-  const size = 31, max = size - 8; // microSD の大きさ (GB)
+  const size = 32, max = size - 8; // microSD の大きさ (GB)
   const s = { url: "", rotate: "0", ssid: "", password: "", country: mac.country, ssh: "y", pages: 0 };
   const ask = async (kind, text, usual, show = usual) => {
     io.sofar({ ...s, lang: LANGS[L] }); // 途中でテレビの画面に移ったときのため

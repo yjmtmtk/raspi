@@ -20,7 +20,7 @@ let answers = null, used = ""; // いまの答えと、テレビに渡した答�
 const seen = navigator.language;
 const mine = UI === "ja" ? "ja" : /^ja/.test(seen) ? "en" : seen;
 const region = seen.match(/[-_]([A-Z]{2})\b/)?.[1] || { ja: "JP", ko: "KR", zh: "CN" }[seen.slice(0, 2)] || "US";
-const usual = { ssid: "Sample-Home", pages: 15, lang: /^ko/.test(mine) ? "ko" : /^zh/.test(mine) ? /Hant|TW|HK|MO/i.test(mine) ? "zh-Hant" : "zh-Hans" : UI };
+const usual = { ssid: "Sample-Home", pages: 16, lang: /^ko/.test(mine) ? "ko" : /^zh/.test(mine) ? /Hant|TW|HK|MO/i.test(mine) ? "zh-Hant" : "zh-Hans" : UI };
 
 function paint(text, tag) {
   const cur = $("out").querySelector(".cur") || Object.assign(document.createElement("span"), { className: "cur" });
