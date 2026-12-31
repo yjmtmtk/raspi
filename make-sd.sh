@@ -21,6 +21,7 @@ umask 077
 
 OS_LIST=https://downloads.raspberrypi.com/os_list_imagingutility_v4.json # Raspberry Pi Imager と同じ一覧
 OS_NAME="Raspberry Pi OS Lite (64-bit)"
+CACHE=$HOME/Library/Caches/raspi-kiosk # 取ってきた OS を、次の 1 枚のために残す場所
 TESTED=trixie # 動くことを確かめてある OS の世代 (Debian の名前)
 SAVED=${XDG_CONFIG_HOME:-$HOME/.config}/raspi-kiosk/settings
 MARK="# raspi-kiosk make-sd.sh"
@@ -59,7 +60,7 @@ quote() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
 
 main() {
   URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY="" SSH=y PAGES=""
-  local card="" disk="" about="" url="" bytes="" sum="" size pages=0 max="" new="" custom="" key="" pub zone
+  local card="" disk="" about="" age="" url="" bytes="" sum="" size pages=0 max="" new="" custom="" key="" pub zone
 
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"; [ -z "$awake" ] || kill $awake 2>/dev/null' EXIT
@@ -293,35 +294,65 @@ may_erase() {
   disk=$1 card=""
 }
 
-# 書く OS を決める (url、bytes、sum)。ふつうは最新のもの。
-# 最新が、まだ確かめていない新しい世代なら、知らせて、どちらにするかを聞く
+# 書く OS を決める (age、url、bytes、sum)。確かめてある世代の最新のものしかなければ、何も聞かない。
+# 新しい世代が出たときと、前に取ってきたものより新しい版が出たときは、どれにするかを聞く
 choose_os() {
-  local latest tested new old typed
-  curl -fsSL "$OS_LIST" -o "$tmp/list" || no_download
-  latest=$(list_os | sed -n 's/^latest //p' | head -n 1)
-  tested=$(list_os | sed 's/^[a-z]* //' | grep "^$TESTED " | head -n 1) || true
-  [ -n "$latest" ] || no_download
-  if [ "${latest%% *}" != "$TESTED" ]; then
-    new=$(capital "${latest%% *}") old=$(capital "$TESTED")
-    echo
-    m "Raspberry Pi OS が、新しい世代の $new になっています。動くことを確かめてあるのは $old です。$new では、うまく動かないかもしれません。" \
-      "Raspberry Pi OS has moved to a new generation, $new. This kiosk was tested with $old and may not work well with $new." \
-      "Raspberry Pi OS가 새 세대인 ${new}로 바뀌었습니다. 동작을 확인한 것은 ${old}입니다. ${new}에서는 제대로 동작하지 않을 수 있습니다." \
-      "Raspberry Pi OS 已更新到新一代 ${new}。已确认可用的是 ${old}。在 $new 上可能无法正常工作。" \
-      "Raspberry Pi OS 已更新到新一代 ${new}。已確認可用的是 ${old}。在 $new 上可能無法正常運作。"
-    if [ -n "$tested" ]; then
-      while :; do
-        ask typed "$(m "書く OS (1 = $old の最後の版 / 2 = $new)" "OS to write (1 = last version of $old / 2 = $new)" "쓸 OS (1 = ${old}의 마지막 버전 / 2 = $new)" \
-          "要写入的系统（1 = $old 的最后版本 / 2 = ${new}）" "要寫入的系統（1 = $old 的最後版本 / 2 = ${new}）")" 1
-        [[ ! $typed =~ ^[12]$ ]] || break
-      done
-      [ "$typed" = 2 ] || latest=$tested
-    else
-      m "$old は、もう公式の一覧にありません。" "$old is no longer in the official list." "${old}는 더 이상 공식 목록에 없습니다." "$old 已不在官方列表中。" "$old 已不在官方清單中。"
-      yes "$(m "$new を書きますか?" "Write $new?" "${new}를 쓸까요?" "写入 $new 吗？" "寫入 $new 嗎？")" n || stopped
-    fi
+  local latest="" tested="" saved="" all one n=0 typed new old
+  if curl -fsSL "$OS_LIST" -o "$tmp/list"; then
+    latest=$(list_os | sed -n 's/^latest //p' | head -n 1)
+    tested=$(list_os | sed 's/^[a-z]* //' | grep "^$TESTED " | head -n 1) || true
   fi
-  read -r _ url bytes sum <<<"$latest"
+  # 前に取ってきて、Mac に残してあるもの
+  saved=$(for one in "$CACHE"/*.info; do
+    [ ! -f "${one%.info}" ] || cat "$one"
+  done)
+  # 選べるもの。同じものは 1 つにする。先頭が Enter だけのとき
+  all=$(printf '%s\n' "$tested" "$(grep "^$TESTED " <<<"$saved")" "$latest" "$saved" | awk 'NF == 4 && !seen[$2]++')
+  [ -n "$all" ] || no_download
+
+  if [ "$all" != "$tested" ]; then
+    echo
+    new=$(capital "${latest%% *}") old=$(capital "$TESTED")
+    if [ -z "$latest" ]; then
+      m "公式の一覧を取ってこられませんでした。前に取ってきた OS なら書けます。" "Could not get the official list. You can still write the OS you downloaded before." "공식 목록을 가져오지 못했습니다. 전에 다운로드한 OS는 쓸 수 있습니다." \
+        "无法获取官方列表。仍可写入以前下载的系统。" "無法取得官方清單。仍可寫入以前下載的系統。"
+    elif [ "${latest%% *}" != "$TESTED" ]; then
+      m "Raspberry Pi OS が、新しい世代の $new になっています。動くことを確かめてあるのは $old です。$new では、うまく動かないかもしれません。" \
+        "Raspberry Pi OS has moved to a new generation, $new. This kiosk was tested with $old and may not work well with $new." \
+        "Raspberry Pi OS가 새 세대인 ${new}로 바뀌었습니다. 동작을 확인한 것은 ${old}입니다. ${new}에서는 제대로 동작하지 않을 수 있습니다." \
+        "Raspberry Pi OS 已更新到新一代 ${new}。已确认可用的是 ${old}。在 $new 上可能无法正常工作。" \
+        "Raspberry Pi OS 已更新到新一代 ${new}。已確認可用的是 ${old}。在 $new 上可能無法正常運作。"
+    else
+      m "新しい版の OS が出ています。" "A newer version of the OS is available." "새 버전의 OS가 나왔습니다." "有新版本的系统。" "有新版本的系統。"
+    fi
+    while read -r one; do
+      n=$((n + 1))
+      echo "  $n  $(os_label "$one")"
+    done <<<"$all"
+    # 確かめてある世代のものがなければ、Enter だけでは書かない
+    typed=1
+    if [ "${all%% *}" != "$TESTED" ]; then
+      typed=-
+      echo "  -  $(m "やめる" "Stop" "중지" "停止" "停止")"
+    fi
+    old=$typed
+    while :; do
+      ask typed "$(m "書く OS" "OS to write" "쓸 OS" "要写入的系统" "要寫入的系統")" "$old"
+      [ "$typed" != - ] || stopped
+      if [[ $typed =~ ^[1-9]$ ]] && [ "$typed" -le "$n" ]; then break; fi
+    done
+    all=$(sed -n "${typed}p" <<<"$all")
+  fi
+  read -r age url bytes sum <<<"$all"
+}
+
+# 選ぶときに見せる名前。Trixie 2026-12-24 のような形
+os_label() {
+  local name=${1#* }
+  name=${name%% *} name=${name##*/}
+  printf '%s %s' "$(capital "${1%% *}")" "${name:0:10}"
+  ! grep -qxF "$1" <<<"$saved" || printf ' (%s)' "$(m "取ってきてあるもの" "already downloaded" "이미 다운로드함" "已下载" "已下載")"
+  echo
 }
 
 # 一覧の中の 64-bit の Lite を、「latest か other、世代、url、展開後の大きさ、SHA-256」の形で出す
@@ -341,7 +372,7 @@ capital() { printf '%s%s' "$(printf '%s' "${1:0:1}" | tr '[:lower:]' '[:upper:]'
 
 # 最新の OS を取ってきて、disk に書く。終わったら card に bootfs の場所を入れる
 write_os() {
-  local cache=$HOME/Library/Caches/raspi-kiosk file mb i
+  local file=$CACHE/${url##*/} mb i
   echo
   m "OS を書くために、この Mac のパスワードを入れてください。打った文字は表示されません。" \
     "Type the password of this Mac to write the OS. The characters are not shown." \
@@ -354,16 +385,16 @@ write_os() {
   awake=$!
   caffeinate -i -w $$ >/dev/null 2>&1 &
 
-  # 2 枚目からは、取ってきたものをもう一度使う
-  file=$cache/${url##*/}
-  mkdir -p "$cache"
-  for i in "$cache"/*; do
-    case "$i" in "$file" | "$file.part") ;; *) rm -f "$i" ;; esac
-  done
+  # 前に取ってきたものがあれば、それを使う。古い版は、新しい版を取り終わってから、同じ世代のものだけ消す
+  mkdir -p "$CACHE"
   if [ ! -f "$file" ]; then
     m "OS を取ってきています..." "Downloading the OS..." "OS를 다운로드하는 중..." "正在下载系统..." "正在下載系統..."
     curl -fL -C - --progress-bar -o "$file.part" "$url" || no_download
     mv "$file.part" "$file"
+    echo "$age $url $bytes $sum" >"$file.info"
+    for i in "$CACHE"/*"-raspios-$age-"*; do
+      case "$i" in "$file" | "$file.info") ;; *) rm -f "$i" ;; esac
+    done
     mb=$(($(wc -c <"$file") / 1000000))
     m "取ってきた OS (${mb}MB) は、2 枚目で使えるように ~/Library/Caches/raspi-kiosk に残します。消してもかまいません。" \
       "The downloaded OS (${mb}MB) stays in ~/Library/Caches/raspi-kiosk for your next card. You can delete it." \
@@ -375,7 +406,7 @@ write_os() {
   m "OS を展開しています..." "Unpacking the OS..." "OS 압축을 푸는 중..." "正在解压系统..." "正在解壓縮系統..."
   if ! expand "$file" "$bytes" 2>"$tmp/error" || [ "$(shasum -a 256 "$tmp/os.img" | cut -d ' ' -f 1)" != "$sum" ]; then
     cat "$tmp/error" >&2
-    rm -f "$file"
+    rm -f "$file" "$file.info"
     die "$(m "OS を展開できませんでした。Mac の空きが 4GB 以上あるか確かめて、もう一度実行してください" "Could not unpack the OS. Check that this Mac has at least 4GB free, and run this again" \
       "OS 압축을 풀지 못했습니다. Mac에 4GB 이상의 여유 공간이 있는지 확인하고 다시 실행하세요" "无法解压系统。请确认这台 Mac 有 4GB 以上的可用空间，然后重新运行" "無法解壓縮系統。請確認這台 Mac 有 4GB 以上的可用空間，然後重新執行")"
   fi
