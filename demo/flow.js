@@ -105,11 +105,8 @@ async function makeSd(io, mac) {
   print();
   say("OS を書くために、この Mac のパスワードを入れてください。打った文字は表示されません。");
   await io.ask("Password:", "mac");
-  say("OS を取ってきています...");
-  await io.doing("download", at => "#".repeat(Math.round(at * .3)).padEnd(30) + ` ${at.toFixed(1)}%`);
+  await io.doing("download", at => `${m("OS を取ってきています")}... ${at}%`);
   say("取ってきた OS (${mb}MB) は、2 枚目で使えるように ~/Library/Caches/raspi-kiosk に残します。消してもかまいません。", { "${mb}": 555 });
-  say("OS を展開しています...");
-  await io.doing("expand");
   await io.doing("burn", at => `${m("OS を書いています")}... ${at}%`);
   const skipped = await io.doing("check", at => `${m("正しく書けたか確かめています (s で飛ばす)")}... ${at}%`);
   if (skipped) say("残りの確認を飛ばしました。");
