@@ -86,10 +86,11 @@ function ready() {
 
 // 書き終わった microSD は、Imager が自動で取り出す。挿し直してから、ターミナルをクリックするのを待つ
 async function finish() {
+  const me = run;
   home(true);
   choices("microSD は自動で取り出されます。一度抜いて挿し直すと、bootfs という名前で出ます。", []);
   await later(900);
-  insert();
+  if (me === run) insert();
 }
 
 async function start() {
@@ -104,13 +105,18 @@ async function start() {
       choices(...KINDS[kind], question.match(/\[([^\]]*)\]: $/)[1]);
       return new Promise(done => waiting = done);
     },
-    write: () => { choices("microSD に書いています。", []); return later(1200); },
+    write: async () => {
+      choices("microSD に書いています。", []);
+      await later(1200);
+      if (me !== run) await new Promise(() => {}); // 最初からやり直したら、ここで終わり
+    },
     sofar: now => answers = now,
   }, { lang: mine, country: COUNTRIES.includes(region) ? region : "US" });
   answers = result;
   paint("$ ");
   // URL を入れたときは、make-sd.sh が取り出す。自分のページなら bootfs は残り、挿すときに取り出す
   if (result.url) await eject();
+  if (me !== run) return;
   choices(result.url ? "microSD ができました。ラズパイに挿して、テレビで起動します。" : "microSD ができました。自分のページは、bootfs の public_html に置きます。いまは置かずに進めます。", [[ready, "最初からやり直す"]]);
   $("plug").onclick = async () => { await eject(); if (me === run) go("#start"); };
   $("plug").hidden = false;
@@ -121,32 +127,27 @@ $("finish").addEventListener("click", finish);
 $("terminal").addEventListener("click", start);
 $("imager").addEventListener("click", () => $("hint").textContent = u("Raspberry Pi Imager は、microSD に OS を書くアプリです。ここでは、もう書いてあります。"));
 
-// 上の 3 つの段階。#start は電源を入れるところから、#tv はできあがったところから
-const go = hash => { if (location.hash === hash) view(); else location.hash = hash; };
-function show(hash) {
-  $("tv-view").hidden = hash === "#mac";
-  $("mac-view").hidden = hash !== "#mac";
-  for (const a of document.querySelectorAll("nav a")) a.toggleAttribute("aria-current", a.hash === hash);
+// 上の 3 つの段階。#start は電源を入れるところから、#tv はできあがったところから。
+// アドレスには残さない。残すと、次に開いたときや読み込み直したときに、途中から始まってしまう
+let stage = "#mac";
+function show(next) {
+  stage = next;
+  $("tv-view").hidden = stage === "#mac";
+  $("mac-view").hidden = stage !== "#mac";
+  for (const a of document.querySelectorAll("nav a")) a.toggleAttribute("aria-current", a.hash === stage);
 }
-function view() {
-  const hash = ["#start", "#tv"].includes(location.hash) ? location.hash : "#mac";
-  show(hash);
-  if (hash === "#mac") return;
+function go(next) {
+  show(next);
+  if (next === "#mac") return ready();
   const given = answers || usual, same = JSON.stringify(given) === used;
   used = JSON.stringify(given);
   // できあがったテレビは、答えが変わっていなければそのまま
-  if (hash === "#start" || !same || $("remote").hidden) turnOn(given, hash === "#tv");
+  if (next === "#start" || !same || $("remote").hidden) turnOn(given, next === "#tv");
 }
 // 導入が終わったら、3 つ目の段階に進む
-function onReady() {
-  if ($("tv-view").hidden) return;
-  if (location.hash === "#start") history.replaceState(null, "", "#tv");
-  show("#tv");
-}
-window.onReady = onReady;
+window.onReady = () => { if (stage === "#start") show("#tv"); };
 for (const a of document.querySelectorAll("nav a")) a.addEventListener("click", e => { e.preventDefault(); go(a.hash); });
-addEventListener("hashchange", view);
 new ResizeObserver(() => $("out").scrollTop = $("out").scrollHeight).observe($("out"));
-ready();
-view();
+if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+go("#mac");
 }

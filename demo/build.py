@@ -4,6 +4,7 @@ make-sd.sh の質問、setup.sh の設定ページと使い方のページは、
 取り出せない文があれば、本物とずれたまま公開しないように、失敗で終わる。
 """
 
+import hashlib
 import json
 import re
 import shutil
@@ -104,3 +105,11 @@ settings = installed("settings.html")
 need(settings.count("button:focus") == 2, "button:focus")
 (OUT / "settings.html").write_text(
     settings.replace("button:focus", "button.at") + '\n<script src="tv-words.js"></script>\n<script src="settings-demo.js"></script>\n')
+
+# 読み込むファイルの名前に、中身で変わる印を付ける。ブラウザに残った古いファイルと、新しいファイルが混ざらない
+made = [OUT / name for name in ("flow.js", "index.html", "page.js", "settings-demo.js", "settings.html", "tv-words.js", "tv.js", "ui.js", "welcome.html", "words.js")]
+mark = hashlib.sha256(b"".join(path.read_bytes() for path in made)).hexdigest()[:10]
+for name, count in (("index.html", 6), ("settings.html", 2), ("tv.js", 2)):
+    text, found = re.subn(r'((?:<script src=|src: )["`][\w-]+\.(?:js|html))', rf"\1?v={mark}", (OUT / name).read_text())
+    need(found == count, f"{name} が読み込むファイル")
+    (OUT / name).write_text(text)
