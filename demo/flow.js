@@ -140,7 +140,7 @@ async function makeSd(io, mac) {
   say("microSD に書いています...");
   await io.wait("write");
   if (!s.url) {
-    io.note("本物の Mac では、ここで Finder に public_html のフォルダーが開きます。");
+    io.note("本物の Mac では、ここで Finder に public_html のフォルダーが開きます。ページを置いて、bootfs を取り出します。");
     say("書き終わりました。microSD の public_html に index.html などのページを置いてください。何も置かなければ、使い方のページが出ます。");
     say("置いたら、取り出してから抜いてください。ページは、導入した後でも置き換えられます。");
     if (pages) say("入りきらない大きいファイルは、導入が終わってから、PUBLIC_HTML というドライブに置いてください。");

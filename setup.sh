@@ -3586,7 +3586,7 @@ EOF
 }
 
 # cmdline.txt のうち、この設定が扱う単語
-OURS='^(video=HDMI-A-[12]:.*|quiet|loglevel=.*|consoleblank=.*)$'
+OURS='^(video=HDMI-A-[12]:.*|fbcon=rotate:.*|quiet|loglevel=.*|consoleblank=.*)$'
 
 # cmdline.txt は 1 行だけのファイル。自分が扱う単語を取り除いてから、引数の単語を足す
 set_cmdline() {
