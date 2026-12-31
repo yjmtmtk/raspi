@@ -42,7 +42,7 @@ curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/make-sd.sh
    curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/make-sd.sh | bash
    ```
 
-   [質問](#make-sdsh-の質問)に答えると、最新の **Raspberry Pi OS Lite (64-bit)** を取ってきて、microSD に書き、正しく書けたかも確かめます。途中で、Mac のパスワードを 1 回聞きます。答えは Mac に保存するので、2 枚目からは確認だけで済みます
+   [質問](#make-sdsh-の質問)に答えると、最新の **Raspberry Pi OS Lite (64-bit)** を取ってきて、microSD に書き、正しく書けたかも確かめます（急ぐときは `s` で飛ばせます）。途中で、Mac のパスワードを 1 回聞きます。答えは Mac に保存するので、2 枚目からは確認だけで済みます
 
    Raspberry Pi OS の世代（いまは Trixie）が新しくなったときと、前に取ってきたものより新しい版が出たときは、そのことを知らせて、どの OS を書くかを聞きます。Enter だけなら、確かめてある Trixie の最新版です
 

@@ -45,7 +45,7 @@ There are two ways.
    curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/make-sd.sh | bash
    ```
 
-   After you answer [the questions](#questions-in-make-sdsh), it downloads the latest **Raspberry Pi OS Lite (64-bit)**, writes it to the microSD, and checks what was written. It asks for the password of your Mac once. Your answers are saved on the Mac, so from the second card you only confirm them
+   After you answer [the questions](#questions-in-make-sdsh), it downloads the latest **Raspberry Pi OS Lite (64-bit)**, writes it to the microSD, and checks what was written (press `s` to skip the check). It asks for the password of your Mac once. Your answers are saved on the Mac, so from the second card you only confirm them
 
    When Raspberry Pi OS moves to a new generation (it is Trixie now), or there is a newer version than the one you downloaded before, it tells you and asks which OS to write. If you just press Enter, it writes the latest version of Trixie, which was tested
 

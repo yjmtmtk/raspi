@@ -18,7 +18,7 @@ const EN = {
   "OS を取ってきています。約 560MB です。2 枚目からは、取ってあるものを使います。": "Downloading the OS, about 560 MB. It is kept for your next card.",
   "Mac の中で展開しています。": "Unpacking it on the Mac.",
   "ここから終わるまで、触らなくて大丈夫です。本物は、全部で 5 分くらいが目安です（まだ測っていません）。": "Nothing to do until it is finished. We expect about 5 minutes in total for the real one (not measured yet).",
-  "書いたものを読み直して、比べています。": "Reading it back to compare.",
+  "書いたものを読み直して、比べています。急ぐときは、s を押すと飛ばせます。": "Reading it back to compare. In a hurry, press s to skip.",
   "答えた内容を、microSD に書いています。": "Writing your answers to the microSD.",
   "テレビに出る言葉も、この言語になります。": "The TV will use this language too.",
   "テレビに出したいページです。自分で作ったページを置くなら、そのまま Enter。": "The page to show on the TV. To use pages you made yourself, just press Enter.",

@@ -111,7 +111,7 @@ async function makeSd(io, mac) {
   say("OS を展開しています...");
   await io.doing("expand");
   await io.doing("burn", at => `${m("OS を書いています")}... ${at}%`);
-  await io.doing("check", at => `${m("正しく書けたか確かめています")}... ${at}%`);
+  await io.doing("check", at => `${m("正しく書けたか確かめています (s で飛ばす)")}... ${at}%`);
 
   print();
   say("microSD に書いています...");

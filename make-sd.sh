@@ -439,7 +439,8 @@ write_os() {
       "microSD 已被拔出或更换。没有删除任何内容" "microSD 已被拔出或更換。沒有刪除任何內容")"
   diskutil unmountDisk "$disk" >/dev/null || not_written
   burn "$(m "OS を書いています" "Writing the OS" "OS를 쓰는 중" "正在写入系统" "正在寫入系統")" \
-    "$(m "正しく書けたか確かめています" "Checking what was written" "제대로 썼는지 확인하는 중" "正在检查写入的内容" "正在檢查寫入的內容")" || not_written
+    "$(m "正しく書けたか確かめています (s で飛ばす)" "Checking what was written (s to skip)" "제대로 썼는지 확인하는 중 (s: 건너뛰기)" "正在检查写入的内容（按 s 跳过）" "正在檢查寫入的內容（按 s 跳過）")" \
+    "$(m "残りの確認を飛ばしました。" "Skipped the rest of the check." "나머지 확인을 건너뛰었습니다." "已跳过剩余的检查。" "已跳過剩餘的檢查。")" || not_written
   rm -f "$tmp/os.img"
 
   diskutil mountDisk "$disk" >/dev/null 2>&1 || true
@@ -481,7 +482,8 @@ expand() {
 }
 
 # $tmp/os.img を disk に書いて、読み直して比べる。先頭 (区画の表) は、残りが正しく書けてから最後に書く。
-# 途中で macOS が中を見に来ないように、終わるまで開いたままにする
+# 途中で macOS が中を見に来ないように、終わるまで開いたままにする。
+# 確認は s で飛ばせる。飛ばしても、先頭は必ず書いて確かめる
 burn() {
   sudo -n bash -c '
     set -eu -o pipefail
@@ -498,16 +500,24 @@ burn() {
       copy "$at" "$step"
     done
     show "$4" "$count"; echo
+    # 待たずにキーを見る。それまでに押されていたものは捨てる
+    key() { dd bs="$1" count=1 2>/dev/null </dev/tty || true; }
+    tty=$(stty -g </dev/tty)
+    trap "stty $tty </dev/tty" EXIT
+    stty -icanon -echo min 0 time 0 </dev/tty
+    key 1000 >/dev/null
+    skip=""
     for ((at = 1; at < count; at += step)); do
       show "$5" "$at"
+      case "$(key 100)" in *[sS]*) skip=1; break ;; esac
       left=$((all - at * block)) most=$((step * block))
       [ "$left" -lt "$most" ] || left=$most
       part "$to" "$at" "$step" "$left" | cmp -s - <(part "$from" "$at" "$step" "$left")
     done
     copy 0 1
     part "$to" 0 1 "$block" | cmp -s - <(part "$from" 0 1 "$block")
-    show "$5" "$count"; echo
-  ' burn "$tmp/os.img" "/dev/r$disk" "$bytes" "$1" "$2" </dev/null
+    if [ -n "$skip" ]; then printf "\n%s\n" "$6"; else show "$5" "$count"; echo; fi
+  ' burn "$tmp/os.img" "/dev/r$disk" "$bytes" "$1" "$2" "$3" </dev/null
 }
 
 # カードの大きさ (GB)。分からなければ何も出さない
