@@ -54,7 +54,7 @@ quote() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
 
 main() {
   URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY="" SSH=y PAGES=""
-  local card size pages=0 new="" custom="" key="" pub tmp zone
+  local card size pages=0 max="" new="" custom="" key="" pub tmp zone
 
   tmp=$(mktemp -d)
   # shellcheck disable=SC2064
@@ -65,6 +65,8 @@ main() {
   size=$(card_size "$card")
   # まだ一度も起動していないか。起動した後では、Linux がもうカードの全体に広がっている
   if grep -qE ' resize( |$)' "$card/cmdline.txt" || [ -f "$card/kiosk-setup/settings" ]; then new=1; fi
+  # 専用の領域の大きさの上限。Linux は、導入した後の更新の余裕も見て 8GB は要る。空なら分けられない
+  if [ -n "$new" ] && [ "${size:-0}" -ge 14 ]; then max=$((size - 8)); fi
   echo
   echo "microSD: $card${size:+ (${size}GB)}"
   # Imager の設定画面で決めたものがあれば、それを使う
@@ -77,9 +79,14 @@ main() {
       "使用者、Wi-Fi 和 SSH 將使用在 Raspberry Pi Imager 中的設定。"
   fi
 
-  if ! load || ! same_again; then questions; fi
+  if load && same_again; then
+    # 前回の大きさがこのカードに入らないときだけ、聞き直す
+    pages_fit || choose_pages
+  else
+    questions
+  fi
+  [ -z "$max" ] || pages=$PAGES
   check
-  choose_pages
   # Imager で決めた Wi-Fi などは聞いていないので、前回の答えがなければ残さない
   if [ -z "$custom" ] || [ -f "$SAVED" ]; then save; fi
 
@@ -269,6 +276,7 @@ same_again() {
     echo "  URL: $(m "なし (microSD の public_html の中のページ)" "none (pages in public_html on the microSD)" "없음 (microSD의 public_html 페이지)" \
       "无（microSD 中 public_html 的页面）" "無（microSD 中 public_html 的頁面）")"
   fi
+  if [ -n "$max" ] && pages_fit; then echo "  PUBLIC_HTML: ${PAGES}GB"; fi
   echo "  $(m 向き Rotation 방향 方向 方向): $ROTATE"
   if [ -z "$custom" ]; then
     wifi=$(m "使わない (有線 LAN)" "not used (Ethernet)" "사용 안 함 (유선 LAN)" "不使用（有线网络）" "不使用（有線網路）")
@@ -280,10 +288,20 @@ same_again() {
 }
 
 questions() {
+  local before=${URL:--}
   echo
-  ask URL "$(m "表示する URL (- = microSD の public_html に置いたページ)" "URL to show (- = pages in public_html on the microSD)" "표시할 URL (- = microSD의 public_html 페이지)" \
-    "要显示的 URL（- = microSD 中 public_html 的页面）" "要顯示的 URL（- = microSD 中 public_html 的頁面）")" "${URL:--}"
+  ask URL "$(m "表示する URL (- = microSD の public_html か、専用の領域 PUBLIC_HTML に置いたページ)" \
+    "URL to show (- = your pages on the microSD, in public_html or the PUBLIC_HTML drive)" \
+    "표시할 URL (- = microSD의 public_html 또는 전용 영역 PUBLIC_HTML에 넣은 페이지)" \
+    "要显示的 URL（- = 放在 microSD 的 public_html 或专用区域 PUBLIC_HTML 中的页面）" \
+    "要顯示的 URL（- = 放在 microSD 的 public_html 或專用區域 PUBLIC_HTML 中的頁面）")" "$before"
+  # URL を開くか、置いたページを開くかが前回と変わったら、前回の大きさは勧めない
+  case "$before:$URL" in
+    -:-) ;;
+    -:* | *:-) PAGES="" ;;
+  esac
   [ "$URL" != - ] || URL=""
+  choose_pages
   while :; do
     ask ROTATE "$(m "画面の向き (0 = 横 / 90 = 縦 / 270 = 縦で上下が逆)" "Rotation (0 = landscape / 90 = portrait / 270 = portrait upside down)" "화면 방향 (0 = 가로 / 90 = 세로 / 270 = 세로 상하 반전)" \
       "屏幕方向（0 = 横向 / 90 = 纵向 / 270 = 纵向倒置）" "螢幕方向（0 = 橫向 / 90 = 直向 / 270 = 直向倒置）")" "$ROTATE"
@@ -377,23 +395,29 @@ mac_wifi() {
   printf '%s' "$name"
 }
 
-# パソコンから見える専用の領域 (public_html) の大きさを決める。残りを Linux が使う
+# 大きさを聞かなくてよいか。前回の大きさがこのカードに入るときと、分けられないカードのとき
+pages_fit() { [ -z "$max" ] || { [ -n "$PAGES" ] && [ "$PAGES" -le "$max" ]; }; }
+
+# パソコンから見える専用の領域 (PUBLIC_HTML) の大きさを決める。残りを Linux が使う
 choose_pages() {
-  local typed max
-  if [ -z "$new" ] || [ -z "$size" ] || [ "$size" -lt 14 ]; then return 0; fi
-  max=$((size - 8)) # Linux は、導入した後の更新の余裕も見て 8GB は要る
+  local typed
+  [ -n "$max" ] || return 0
   if [ -z "$PAGES" ] || [ "$PAGES" -gt "$max" ]; then
-    # Linux には 16GB あれば足りる。小さいカードでは、分けないのを標準にする
-    PAGES=$((size >= 28 ? size - 16 : 0))
+    # URL を開くなら要らない。Linux には 16GB あれば足りる。小さいカードでは、分けないのを標準にする
+    PAGES=0
+    if [ -z "$URL" ] && [ "$size" -ge 28 ]; then PAGES=$((size - 16)); fi
   fi
   echo
-  m "microSD の一部を、パソコンからページや動画を入れられる専用の領域 (PUBLIC_HTML) にできます。残りは Linux が使います。" \
-    "Part of the microSD can be a drive for your own pages and videos (PUBLIC_HTML), which you can open on a computer. Linux uses the rest." \
-    "microSD의 일부를 컴퓨터에서 페이지나 동영상을 넣을 수 있는 전용 영역(PUBLIC_HTML)으로 만들 수 있습니다. 나머지는 Linux가 사용합니다." \
-    "可以把 microSD 的一部分作为专用区域（PUBLIC_HTML），在电脑上放入页面和视频。其余部分由 Linux 使用。" \
-    "可以把 microSD 的一部分作為專用區域（PUBLIC_HTML），在電腦上放入頁面和影片。其餘部分由 Linux 使用。"
-  m "ネットワークのページだけを開くなら、0 にします。" "Type 0 if you only show pages from the network." "네트워크의 페이지만 열려면 0을 입력하세요." \
-    "如果只打开网络上的页面，请输入 0。" "如果只開啟網路上的頁面，請輸入 0。"
+  m "microSD の一部を、パソコンからページや動画を入れられる専用の領域 (PUBLIC_HTML) にできます。残りは Linux が使います。大きさは後から変えられません。" \
+    "Part of the microSD can be a drive for your own pages and videos (PUBLIC_HTML), which you can open on a computer. Linux uses the rest. You cannot change the size later." \
+    "microSD의 일부를 컴퓨터에서 페이지나 동영상을 넣을 수 있는 전용 영역(PUBLIC_HTML)으로 만들 수 있습니다. 나머지는 Linux가 사용합니다. 크기는 나중에 바꿀 수 없습니다." \
+    "可以把 microSD 的一部分作为专用区域（PUBLIC_HTML），在电脑上放入页面和视频。其余部分由 Linux 使用。大小以后无法更改。" \
+    "可以把 microSD 的一部分作為專用區域（PUBLIC_HTML），在電腦上放入頁面和影片。其餘部分由 Linux 使用。大小以後無法更改。"
+  m "0 なら、専用の領域は作りません。それでも、microSD の public_html に約 400MB までページを置けます。" \
+    "With 0, no drive is made. You can still put up to about 400MB of pages in public_html on the microSD." \
+    "0이면 전용 영역을 만들지 않습니다. 그래도 microSD의 public_html에 약 400MB까지 페이지를 넣을 수 있습니다." \
+    "输入 0 则不创建专用区域。仍可在 microSD 的 public_html 中放入约 400MB 以内的页面。" \
+    "輸入 0 則不建立專用區域。仍可在 microSD 的 public_html 中放入約 400MB 以內的頁面。"
   while :; do
     ask typed "$(m "PUBLIC_HTML の大きさ (0 から $max GB)" "Size of PUBLIC_HTML (0 to $max GB)" "PUBLIC_HTML 크기 (0~$max GB)" "PUBLIC_HTML 的大小（0 到 $max GB）" "PUBLIC_HTML 的大小（0 到 $max GB）")" "$PAGES"
     if [[ $typed =~ ^[0-9]{1,5}$ ]] && [ "$((10#$typed))" -le "$max" ]; then
@@ -402,13 +426,13 @@ choose_pages() {
     fi
     m "0 から $max までの数字を入れてください。" "Please type a number from 0 to $max." "0에서 $max 사이의 숫자를 입력하세요." "请输入 0 到 $max 的数字。" "請輸入 0 到 $max 的數字。"
   done
-  pages=$PAGES
-  if [ "$pages" -gt 0 ]; then
-    m "PUBLIC_HTML に ${pages}GB、Linux に $((size - pages))GB を使います。" "${pages}GB for PUBLIC_HTML, $((size - pages))GB for Linux." "PUBLIC_HTML에 ${pages}GB, Linux에 $((size - pages))GB를 사용합니다." \
-      "PUBLIC_HTML 使用 ${pages}GB，Linux 使用 $((size - pages))GB。" "PUBLIC_HTML 使用 ${pages}GB，Linux 使用 $((size - pages))GB。"
+  if [ "$PAGES" -gt 0 ]; then
+    m "PUBLIC_HTML に ${PAGES}GB、Linux に $((size - PAGES))GB を使います。" "${PAGES}GB for PUBLIC_HTML, $((size - PAGES))GB for Linux." "PUBLIC_HTML에 ${PAGES}GB, Linux에 $((size - PAGES))GB를 사용합니다." \
+      "PUBLIC_HTML 使用 ${PAGES}GB，Linux 使用 $((size - PAGES))GB。" "PUBLIC_HTML 使用 ${PAGES}GB，Linux 使用 $((size - PAGES))GB。"
   else
     m "分けずに、全部を Linux が使います。" "Linux uses the whole card." "나누지 않고 전부 Linux가 사용합니다." "不分区，全部由 Linux 使用。" "不分割，全部由 Linux 使用。"
   fi
+  echo
 }
 
 check() {

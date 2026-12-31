@@ -66,14 +66,14 @@ If you just press Enter, the value in `[ ]` is used. It is what your Mac is set 
 | --- | --- |
 | Language | Language of the next questions, the screens on the TV and the `kiosk` commands: `1` Japanese, `2` English, `3` Korean, `4` Simplified Chinese, `5` Traditional Chinese |
 | URL | URL to open. `-` opens [your own pages on the microSD](#show-your-own-pages-from-the-microsd) |
+| Size of PUBLIC_HTML | [Size in GB of the drive for your own pages and videos](#make-room-for-large-files). With `0`, no drive is made, and you can put up to about 400 MB of pages in `public_html` in `bootfs`. You cannot change it later. Not asked for cards smaller than 14 GB |
 | Rotation | `0` landscape, `90` portrait, `270` portrait upside down |
 | Wi-Fi name | The network your Mac is on is filled in. `-` for Ethernet |
 | Wi-Fi password | It is shown as you type, so that you can spot mistakes |
 | Country | Two-letter code of the country where you use the Wi-Fi. With the wrong country, it may not connect |
 | SSH | Do you want to log in later? With `n`, SSH is off and no key is stored. To turn it on later, you have to make the microSD again |
-| Size of PUBLIC_HTML | [Size in GB of the space for your own pages](#make-room-for-large-files). `0` for none. Not asked for cards smaller than 14 GB |
 
-From the second card, it shows your last answers after the language. If they are fine, just press Enter.
+From the second card, it shows your last answers after the language. If they are fine, just press Enter. The size of PUBLIC_HTML is asked again only if your last size does not fit on the card.
 
 ### B. Run it on the Raspberry Pi
 
