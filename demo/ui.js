@@ -26,7 +26,7 @@ const EN = {
   "microSD ができました。自分のページは、bootfs の public_html に置きます。いまは置かずに進めます。": "The microSD is ready. Your own pages go in public_html on bootfs. Let’s go on without any for now.",
   "最初からやり直す": "Start over",
 
-  "電源を入れたら、待つだけです。本物は 10 分ほどかかります。ここでは早送りします。": "Switch it on and wait. The real one takes about 10 minutes. Here it is sped up.",
+  "電源を入れたら、待つだけです。初回は 10 分ほど、2 回目からは 20〜30 秒です。ここでは早送りします。": "Switch it on and wait. The first start takes about 10 minutes, later ones 20 to 30 seconds. Here it is sped up.",
   "できあがりです。電源を入れるだけで、このページが出ます。次は、設定を開いてみてください。": "Done! From now on, this page appears whenever you switch it on. Next, try opening the settings.",
   "できあがりです。まだページを置いていないので、使い方が出ています。次は、設定を開いてみてください。": "Done! There is no page yet, so it shows a guide. Next, try opening the settings.",
   "矢印と決定で選びます。Wi-Fi、出すページ、画面の向きなどを、テレビの前で変えられます。": "Use the arrows and OK. Change the Wi-Fi, the page, the rotation and more, right at the TV.",
