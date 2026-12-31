@@ -419,13 +419,16 @@ capital() { printf '%s%s' "$(printf '%s' "${1:0:1}" | tr '[:lower:]' '[:upper:]'
 # 最新の OS を取ってきて、disk に書く。終わったら card に bootfs の場所を入れる
 write_os() {
   local file=$CACHE/${url##*/} mb i at=0
-  echo
-  m "OS を書くために、この Mac のパスワードを入れてください。打った文字は表示されません。" \
-    "Type the password of this Mac to write the OS. The characters are not shown." \
-    "OS를 쓰기 위해 이 Mac의 암호를 입력하세요. 입력한 글자는 표시되지 않습니다." \
-    "写入系统需要这台 Mac 的密码。输入的字符不会显示。" \
-    "寫入系統需要這台 Mac 的密碼。輸入的字元不會顯示。"
-  sudo -v || die "$(m "この Mac の管理者のパスワードが要ります" "The administrator password of this Mac is required" "이 Mac의 관리자 암호가 필요합니다" "需要这台 Mac 的管理员密码" "需要這台 Mac 的管理者密碼")"
+  # 同じターミナルで少し前に打っていれば、聞かれない
+  if ! sudo -n -v 2>/dev/null; then
+    echo
+    m "OS を書くために、この Mac のパスワードを入れてください。打った文字は表示されません。" \
+      "Type the password of this Mac to write the OS. The characters are not shown." \
+      "OS를 쓰기 위해 이 Mac의 암호를 입력하세요. 입력한 글자는 표시되지 않습니다." \
+      "写入系统需要这台 Mac 的密码。输入的字符不会显示。" \
+      "寫入系統需要這台 Mac 的密碼。輸入的字元不會顯示。"
+    sudo -v || die "$(m "この Mac の管理者のパスワードが要ります" "The administrator password of this Mac is required" "이 Mac의 관리자 암호가 필요합니다" "需要这台 Mac 的管理员密码" "需要這台 Mac 的管理者密碼")"
+  fi
   # 書き終わるまで、パスワードを聞き直さず、Mac も眠らせない
   while sleep 50; do sudo -n -v; done >/dev/null 2>&1 &
   awake=$!
