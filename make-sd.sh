@@ -35,7 +35,7 @@ ask() {
 quote() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
 
 main() {
-  URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY=JP NAME="" PAGES="" LANGUAGE=0
+  URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY=JP PAGES="" LANGUAGE=0
   local card size pages=0 new="" custom="" key="" remote="" pub again tmp zone
 
   tmp=$(mktemp -d)
@@ -69,8 +69,6 @@ main() {
   else
     questions "$custom"
   fi
-  # 前回の答えは出さない。Enter だけで 2 枚目を作っても、同じ名前にならないようにする
-  [ -n "$custom" ] || ask NAME "ラズパイの名前 (Enter = 1 台ごとに違う名前を自動で付ける)"
   check
   if [ -z "$custom" ]; then
     echo
@@ -128,13 +126,7 @@ main() {
   echo
   echo "ラズパイに挿して、テレビにつないで、電源を入れてください。"
   echo "10 分ほどで、ひとりでにキオスクになります。進み具合はテレビに出ます。"
-  if [ -n "$NAME" ]; then
-    # 書き直した microSD は鍵が変わるので、前のものを忘れておく
-    ssh-keygen -R "$NAME.local" >/dev/null 2>&1 || true
-    [ -z "$remote" ] || echo "中に入りたいときは: ssh pi@$NAME.local"
-  elif [ -n "$remote" ]; then
-    echo "名前は kiosk-1a2b3c のように付きます。導入中のテレビに、中に入るためのコマンドと一緒に出ます。"
-  fi
+  [ -z "$remote" ] || echo "中に入るためのコマンドは、導入中のテレビに出ます。"
 }
 
 find_card() {
@@ -294,9 +286,6 @@ check() {
   local text="$URL$SSID$WIFI_PASSWORD"
   case "$ROTATE" in 0 | 90 | 180 | 270) ;; *) die "向きは 0 / 90 / 180 / 270 のどれかです: $ROTATE" ;; esac
   case "$text" in *[[:cntrl:]]*) die "URL か Wi-Fi の設定に、使えない文字が入っています" ;; esac
-  if [ -n "$NAME" ] && ! printf '%s' "$NAME" | grep -qE '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'; then
-    die "名前は、英小文字と数字と - だけにしてください: $NAME"
-  fi
 }
 
 load() {
@@ -345,8 +334,7 @@ write_user_data() {
   cat <<EOF
 #cloud-config
 $MARK
-${NAME:+hostname: $NAME
-}manage_etc_hosts: true
+manage_etc_hosts: true
 timezone: $1
 enable_ssh: $([ -n "$remote" ] && echo true || echo false)
 ssh_pwauth: false
