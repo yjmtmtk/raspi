@@ -48,7 +48,7 @@ There are two ways.
    If it cannot find `bootfs`, it asks you to insert the microSD and waits. Insert the card again and it carries on
 
    Answer [the questions](#questions-in-make-sdsh). Your answers are saved on the Mac, so from the second card you only press Enter
-3. Put the microSD in the Raspberry Pi, connect the screen, and switch it on. The Raspberry Pi downloads the latest `setup.sh`, runs it, and becomes a kiosk in about 10 minutes. The screen shows the progress
+3. Put the microSD in the Raspberry Pi, connect the screen, and switch it on. The Raspberry Pi downloads the latest `setup.sh`, runs it, and becomes a kiosk in about 10 minutes the first time. The screen shows the progress. After that, it starts in 20 to 30 seconds (measured on a Pi 5, depends on the network)
 
 If the screen says "Cannot connect to the internet", the Wi-Fi password may be wrong. Start again from step 2.
 
