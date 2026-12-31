@@ -1292,6 +1292,8 @@ write_power() {
 確認中に短く押す      確認を閉じる。戻る (Esc) でも閉じる
 確認中に 10 秒放置    確認を閉じる。キーを押すと数え直す
 1.5 秒押し続ける      確認が出ていてもいなくても、電源を切る
+
+確認は、リモコンとキーボードだけで選ぶ。出ている間は、マウスとタッチを効かなくする
 """
 
 import fcntl
@@ -1310,8 +1312,11 @@ words = SourceFileLoader("words", "/usr/local/lib/kiosk/words").load_module()
 HOLD = 1.5  # 長押しとみなす長さ (秒)
 IDLE = 10  # 放っておくと確認を閉じるまでの長さ (秒)
 EVIOCGKEY = 0x80604518  # いま押されているキーの一覧 (96 バイト) を読む
+EVIOCGBIT_KEY = 0x80604521  # その機器にあるキーの一覧 (96 バイト) を読む
+EVIOCGRAB = 0x40044590  # その機器の動きを、ほかのプログラムに渡さない。終わると自動で解ける
 EV_KEY = 1
-KEY_POWER = 116
+KEY_ENTER, KEY_POWER = 28, 116
+BTN_LEFT, BTN_TOUCH = 0x110, 0x14A
 EVENT = struct.Struct("llHHi")
 
 KEYS = b"""[key-bindings]
@@ -1338,13 +1343,31 @@ for path in glob.glob("/dev/input/event*"):
         pass
 
 
+def has(keys, code):
+    return keys[code // 8] >> code % 8 & 1
+
+
+def grab_mice():
+    """マウスとタッチを独り占めする。キーボードを兼ねる機器は、選べなくなるので触らない"""
+    mice = []
+    for fd in inputs:
+        try:
+            keys = fcntl.ioctl(fd, EVIOCGBIT_KEY, bytes(96))
+            if (has(keys, BTN_LEFT) or has(keys, BTN_TOUCH)) and not has(keys, KEY_ENTER):
+                fcntl.ioctl(fd, EVIOCGRAB, 1)
+                mice.append(fd)
+        except OSError:
+            pass
+    return mice
+
+
 def power_is_down():
     for fd in inputs:
         try:
             keys = fcntl.ioctl(fd, EVIOCGKEY, bytes(96))
         except OSError:  # 途中で抜かれた
             continue
-        if keys[KEY_POWER // 8] >> KEY_POWER % 8 & 1:
+        if has(keys, KEY_POWER):
             return True
     return False
 
@@ -1367,7 +1390,7 @@ def key_pressed(wait):
         except OSError:
             inputs.remove(fd)
             continue
-        pressed |= any(kind == EV_KEY and value for _, _, kind, _, value in EVENT.iter_unpack(data))
+        pressed |= fd not in mice and any(kind == EV_KEY and value for _, _, kind, _, value in EVENT.iter_unpack(data))
     return pressed
 
 
@@ -1408,6 +1431,7 @@ except BlockingIOError:  # もう出ているので閉じる
     close_dialog()
     sys.exit()
 
+mice = grab_mice()
 menu = show("電源を切りますか？", "やめる（10 秒で閉じます）", "電源を切る（ボタン長押しでも切れます）")
 last = time.monotonic()
 while menu.poll() is None:
