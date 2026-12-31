@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>make-sd.sh の体験</title>
+<meta name="description" content="raspi-kiosk: try the questions of make-sd.sh and the screens on the TV in your browser. ラズパイのキオスクを、ブラウザで試せる見本です。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=M+PLUS+1+Code:wght@400;600&family=M+PLUS+1p:wght@500;800&display=swap">
+<style>
+:root{--red:#b5123e;--deep:#7d0b2a;--ink:#fff;--soft:#ffd3de;--leaf:#c4e86b;--term:#17181c}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--red);color:var(--ink);color-scheme:dark;font:500 16px/1.5 "M PLUS 1p","Hiragino Sans","Noto Sans JP",sans-serif;overflow-x:clip}
+.app{min-height:100%;height:100%;max-width:900px;margin:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+header{display:flex;align-items:baseline;gap:4px 14px;flex-wrap:wrap}
+h1{font-size:23px;line-height:1.1;font-weight:800;margin:0}
+header a{color:#fff;font-size:14px;padding:4px 0}
+header p{flex-basis:100%;margin:0;font-size:13px;color:var(--soft)}
+button,select,input{font:inherit;color:inherit;min-height:44px;border-radius:10px;border:0}
+button{cursor:pointer;padding:6px 14px;background:var(--deep)}
+:focus-visible{outline:3px solid var(--leaf);outline-offset:2px}
+.set{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) auto;gap:8px;align-items:end}
+label{font-size:13px;color:var(--soft);display:grid;gap:2px}
+select{width:100%;background:var(--deep);color:#fff;font-size:16px;padding:0 8px;text-overflow:ellipsis}
+.desk{flex:1;min-height:280px;position:relative;isolation:isolate;overflow:hidden;border-radius:12px;background:#2c6577;padding:10px;display:grid;gap:8px;grid-template:"win cards" minmax(0,1fr) "dock dock" auto/minmax(0,1fr) 108px}
+.desk::before{content:"";position:absolute;z-index:-1;inset:45% -20% -60% 15%;border-radius:50%;background:#245564}
+#cards{grid-area:cards;display:flex;flex-direction:column;align-items:center;gap:12px;min-height:0}
+.card{margin:0;display:grid;justify-items:center;gap:4px;font-size:14px;line-height:1.2;text-shadow:0 1px 3px #0009;animation:pop .35s cubic-bezier(.2,1.5,.5,1)}
+.card svg{width:54px;height:54px}
+.card.out{opacity:0;scale:.5;transition:.3s}
+@keyframes pop{from{scale:.3;opacity:0}}
+@keyframes open{from{scale:.15;translate:0 40%;opacity:0}}
+#dock{grid-area:dock;justify-self:center;display:flex;gap:6px;background:#ffffff38;border-radius:16px;padding:6px 8px}
+#dock button{background:none;padding:2px 6px;min-width:76px;display:grid;justify-items:center;gap:1px;font-size:12px;line-height:1.25;border-radius:12px;position:relative}
+#dock button:disabled{cursor:default}
+#dock svg{width:42px;height:42px}
+#dock .on::after{content:"";width:5px;height:5px;border-radius:50%;background:#fff}
+#dock .tip{display:none;position:absolute;bottom:calc(100% + 18px);left:50%;translate:-50%;white-space:nowrap;background:#fff;color:#1b1b1f;font-size:16px;font-weight:800;padding:9px 16px;border-radius:12px;box-shadow:0 4px 14px #0006;animation:tip 1.2s ease-in-out .3s infinite alternate}
+#dock .tip::after{content:"";position:absolute;top:calc(100% - 1px);left:50%;translate:-50%;border:9px solid transparent;border-top-color:#fff;border-bottom:0}
+.home #dock .tip{display:block}
+@keyframes tip{to{transform:translateY(7px)}}
+.home .win{visibility:hidden;animation:none}
+.home #dock .next{background:#ffffff4d}
+@media(max-width:699px){
+.desk{grid-template:"cards" auto "win" minmax(0,1fr) "dock" auto/minmax(0,1fr);padding:8px;gap:6px}
+#cards{flex-direction:row;justify-content:flex-end;min-height:30px;gap:16px}
+.card{display:flex;align-items:center;gap:6px}.card svg{width:30px;height:30px}
+.home #cards{flex-direction:column;align-items:flex-end;justify-content:flex-start;grid-row:1/3}.home .card{display:grid}.home .card svg{width:64px;height:64px}
+.home .win{display:none}
+}
+@media(max-width:699px) and (max-height:820px){.desk:not(.home) #dock{display:none}}
+@media(prefers-reduced-motion:reduce){.card,.win,#dock .tip{animation:none!important}}
+.win{grid-area:win;transform-origin:50% 100%;animation:open .28s ease-out;min-height:180px;background:var(--term);border-radius:12px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 6px 24px #0007}
+.bar{flex:none;height:30px;background:#33353c;display:flex;align-items:center;gap:7px;padding:0 12px;font-size:13px;color:#c9ccd4}
+.bar i{width:11px;height:11px;border-radius:50%;background:#ff5f57}.bar i+i{background:#febc2e}.bar i+i+i{background:#28c840;margin-right:auto}
+#out{flex:1;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:12px 14px 18px;white-space:pre-wrap;overflow-wrap:anywhere;font:400 14px/1.6 "M PLUS 1 Code",Menlo,"Noto Sans Mono CJK JP",monospace;color:#e9eaee}
+#out b{font-weight:600;color:var(--leaf)}
+#out .cur{display:inline-block;width:.6em;height:1.15em;background:#e9eaee;vertical-align:-.2em;animation:bl 1.1s steps(2) infinite}
+@keyframes bl{50%{opacity:0}}
+@media(prefers-reduced-motion:reduce){#out .cur{animation:none}}
+.ans{flex:none;padding-top:10px;display:grid;gap:8px}
+#hint{margin:0;font-size:14px;min-height:21px}
+#picks{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:3px}
+#picks button{flex:none;font-size:15px}
+#picks .bad{background:none;box-shadow:inset 0 0 0 2px var(--soft)}
+form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin:0}
+input{background:#fff;color:#1b1b1f;padding:0 14px;font-size:16px;color-scheme:light}
+input::placeholder{color:#6b6470}
+.go{background:var(--leaf);color:#1c2500;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[hidden]{display:none!important}
+nav{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--deep);border-radius:12px;padding:4px}
+nav a{color:#fff;text-decoration:none;text-align:center;border-radius:9px;min-height:40px;display:grid;place-items:center;font-size:15px}
+nav a[aria-current]{background:#fff;color:var(--red);font-weight:800}
+main{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
+#stages{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:3px;flex:none}
+#stages button{flex:none;font-size:14px}
+#stages [aria-current]{background:#fff;color:var(--red);font-weight:800}
+#room{flex:1;min-height:180px;overflow:auto;overscroll-behavior:contain;display:flex;border-radius:12px;background:var(--deep)}
+#how{margin:0;flex:none;font-size:14px;font-weight:800}
+#mount{position:relative;flex:none;margin:auto}
+#set{position:absolute;left:50%;top:50%;background:#1d1e22;border-radius:9px;box-shadow:inset 0 0 0 1.5px #6d7079,0 5px 18px #0006;transition:rotate .5s}
+#set::after{content:"TV";position:absolute;inset:auto 0 0;text-align:center;font-size:13px;font-weight:800;letter-spacing:.2em;line-height:28px;color:#fff}
+#lamp{position:absolute;right:18px;bottom:11px;width:7px;height:7px;border-radius:50%;background:#ff4d4d}
+#set.live #lamp{background:var(--leaf)}
+#stand{position:absolute;bottom:0;left:50%;translate:-50%;width:34%;min-width:76px;height:44px;background:linear-gradient(#8b8f9a,#8b8f9a) 50% 100%/100% 6px no-repeat,linear-gradient(#6d7079,#6d7079) 50% 0/16px 100% no-repeat;border-radius:0 0 3px 3px}
+#panel{position:absolute;inset:10px 10px 28px;overflow:hidden;background:#000}
+#tv{position:absolute;left:50%;top:50%;translate:-50% -50%;background:#000;overflow:hidden;color:#fff}
+@media(prefers-reduced-motion:reduce){#set{transition:none}}
+#tv>*{position:absolute;inset:0;width:100%;height:100%;border:0;margin:0}
+#console{padding:0;font:400 calc(var(--u)*26.6)/calc(var(--u)*32) "M PLUS 1 Code",Menlo,monospace;color:#c8c8c8;white-space:pre-wrap;overflow:hidden;background:#000;overflow-wrap:anywhere}
+#site{background:#fff;color:#1b1b1f;display:grid;place-content:center;text-align:center;font-size:calc(var(--u)*46);gap:calc(var(--u)*20);padding:5%;overflow-wrap:anywhere}
+#site strong{font-size:calc(var(--u)*66);line-height:1.2}
+#menu{inset:0;display:grid;place-items:center}
+#menu div{background:#1c1c1e;border:calc(var(--u)*3) solid #fff;border-radius:calc(var(--u)*24);padding:calc(var(--u)*40) 0;font-size:calc(var(--u)*43);min-width:56%}
+#menu p{margin:0;padding:calc(var(--u)*8) calc(var(--u)*60)}
+#menu p.on{background:#fff;color:#000}
+#tv #vol{inset:auto auto calc(var(--u)*80) 50%;translate:-50%;width:calc(var(--u)*640);height:calc(var(--u)*56);background:#000c;border:calc(var(--u)*4) solid #fff;padding:calc(var(--u)*6)}
+#vol i{display:block;height:100%;background:#fff}
+.pad{flex:none;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+.pad button{padding:4px;font-size:14px;line-height:1.2;touch-action:manipulation}
+.pad [data-k=ArrowDown]{grid-column:3}.pad #fit{grid-column:4/6}
+.pad .ok{background:#fff;color:var(--red);font-weight:800}
+.pad .lime{background:var(--leaf);color:#1c2500;font-weight:800}
+#say{margin:0;font-size:14px;min-height:42px;flex:none}
+@media(min-width:700px){.pad{max-width:560px;width:100%;margin:auto}}
+@media(max-width:699px){.app:has(#tv-view:not([hidden])) header p{display:none}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>make-sd.sh の体験</h1>
+    <a id="ui"></a><a href="https://github.com/yjmtmtk/raspi-kiosk">GitHub</a>
+    <p>見本なので、microSD には何も書きません。入れた文字は、保存も送信もしません。</p>
+  </header>
+  <nav><a href="#mac">質問に答える</a><a href="#tv">テレビの画面</a></nav>
+  <main id="mac-view">
+  <div class="set">
+    <label>Mac の言語<select id="mac">
+      <option value="0">日本語</option><option value="1">English (UK)</option><option value="2">한국어</option><option value="3">简体中文</option><option value="4">繁體中文</option><option value="5">Français</option>
+    </select></label>
+    <label>どんなとき<select id="scene">
+      <option value="first">1 枚目を作る</option>
+      <option value="again">2 枚目を作る（前回の答えがある）</option>
+      <option value="none">microSD がまだ挿さっていない</option>
+      <option value="imager">Imager で Wi-Fi などを設定済み</option>
+      <option value="ethernet">Mac の Wi-Fi が分からない</option>
+      <option value="small">8GB の小さい microSD</option>
+      <option value="two">microSD が 2 枚挿さっている</option>
+      <option value="old">対応していない OS の microSD</option>
+      <option value="locked">書き込み禁止の microSD</option>
+    </select></label>
+    <button id="again" type="button">最初から</button>
+  </div>
+  <div class="desk home" id="desk" role="group" aria-label="Mac のデスクトップ">
+  <div id="cards" aria-live="polite"></div>
+  <section class="win" aria-label="ターミナル">
+    <div class="bar"><i></i><i></i><i></i><span>ターミナル</span></div>
+    <pre id="out" aria-live="polite" tabindex="0"></pre>
+  </section>
+  <div id="dock" role="group" aria-label="Dock">
+    <button type="button" id="imager"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="11" fill="#fff"/><path d="M15 9h13l6 6v24H15z" fill="#b5123e"/><path d="M19 12v5m4-5v5m4-5v5" stroke="#ffd3de" stroke-width="2"/><path d="M24.5 21v11m-5-5 5 5 5-5" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>Imager</button>
+    <button type="button" id="terminal" class="next"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="11" fill="#17181c" stroke="#8b8f9a" stroke-width="1.5"/><path d="m12 15 8 7-8 7M24 31h11" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>ターミナル<span class="tip" id="tip">ターミナルをクリックして</span></button>
+  </div>
+  </div>
+  <section class="ans" aria-label="答える">
+    <p id="hint"></p>
+    <div id="picks"></div>
+    <form id="form">
+      <input id="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" aria-label="自分で打つ" placeholder="自分で打つ">
+      <button class="go" id="go">Enter</button>
+    </form>
+  </section>
+  </main>
+  <main id="tv-view" hidden>
+    <div id="stages"></div>
+    <p id="how" aria-live="polite"></p>
+    <div id="room"><div id="mount"><i id="stand"></i><div id="set"><div id="panel"><div id="tv"></div></div><b id="lamp"></b></div></div></div>
+    <p id="say" aria-live="polite"></p>
+    <div class="pad" id="pad">
+      <button data-k="Escape">戻る</button><button data-k="five" class="lime">戻る<br>5 回</button><button data-k="ArrowUp" aria-label="上">▲</button><button data-k="power">電源</button><button data-k="hold">電源<br>長押し</button>
+      <button data-k="louder">音量 +</button><button data-k="ArrowLeft" aria-label="左">◀</button><button data-k="Enter" class="ok">決定</button><button data-k="ArrowRight" aria-label="右">▶</button><button data-k="mute">消音</button>
+      <button data-k="softer">音量 −</button><button data-k="spin">テレビを<br>回す</button><button data-k="ArrowDown" aria-label="下">▼</button><button data-k="size" id="fit">全体を見る</button>
+    </div>
+  </main>
+</div>
+<script src="ui.js"></script>
+<script src="words.js"></script>
+<script src="flow.js"></script>
+<script src="tv-words.js"></script>
+<script src="tv.js"></script>
+<script src="page.js"></script>
+</body>
+</html>

@@ -6,6 +6,8 @@ Turn a Raspberry Pi into a kiosk: switch it on, and it opens the web page you ch
 
 Prepare a microSD card on a Mac, put it in the Raspberry Pi, and you are done.
 
+**[Try it in your browser](https://yjmtmtk.github.io/raspi-kiosk/)**: answer the questions and see what the TV shows. Nothing is written to a microSD card.
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/make-sd.sh | bash
 ```
