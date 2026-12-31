@@ -466,7 +466,7 @@ write_os() {
   diskutil unmountDisk "$disk" >/dev/null || not_written
   burn "$(m "OS を書いています" "Writing the OS" "OS를 쓰는 중" "正在写入系统" "正在寫入系統")" \
     "$(m "正しく書けたか確かめています (s で飛ばす)" "Checking what was written (s to skip)" "제대로 썼는지 확인하는 중 (s: 건너뛰기)" "正在检查写入的内容（按 s 跳过）" "正在檢查寫入的內容（按 s 跳過）")" \
-    "$(m "残りの確認を飛ばしました。" "Skipped the rest of the check." "나머지 확인을 건너뛰었습니다." "已跳过剩余的检查。" "已跳過剩餘的檢查。")" || not_written
+    "$(m "残りの確認を飛ばしました。" "Skipped the rest of the check." "나머지 확인을 건너뛰었습니다." "已跳过剩余的检查。" "已跳過剩餘的檢查。")" || not_written $?
   rm -f "$tmp/os.img"
 
   diskutil mountDisk "$disk" >/dev/null 2>&1 || true
@@ -489,7 +489,14 @@ no_download() {
     "无法下载系统。请检查网络，然后重新运行" "無法下載系統。請檢查網路，然後重新執行")"
 }
 
+# 3 は、書けたが、読み直すと違っていたとき
 not_written() {
+  [ "${1:-}" != 3 ] ||
+    die "$(m "書いたものを読み直すと、元の OS と違っていました。microSD が傷んでいるかもしれません。別の microSD で試してください" \
+      "What was read back differs from the OS that was written. The microSD may be damaged. Try another microSD" \
+      "쓴 내용을 다시 읽어 보니 원래 OS와 다릅니다. microSD가 손상되었을 수 있습니다. 다른 microSD로 시도하세요" \
+      "重新读取的内容与原系统不同。microSD 可能已损坏。请换一张 microSD" \
+      "重新讀取的內容與原系統不同。microSD 可能已損壞。請換一張 microSD")"
   die "$(m "microSD に書けませんでした。書き込み禁止のつまみと、システム設定の「プライバシーとセキュリティ」でターミナルに「フルディスクアクセス」があるかを確かめてください。それでもだめなら、別の microSD で試してください" \
     "Could not write to the microSD. Check the lock switch, and that Terminal has Full Disk Access in System Settings > Privacy & Security. If it still fails, try another microSD" \
     "microSD에 쓰지 못했습니다. 쓰기 금지 스위치와, 시스템 설정의 '개인정보 보호 및 보안'에서 터미널에 '전체 디스크 접근 권한'이 있는지 확인하세요. 그래도 안 되면 다른 microSD로 시도하세요" \
@@ -535,20 +542,31 @@ burn() {
     show "$4" "$count"; echo
     # 待たずにキーを見る。それまでに押されていたものは捨てる
     key() { dd bs="$1" count=1 2>/dev/null </dev/tty || true; }
-    tty=$(stty -g </dev/tty)
-    trap "stty $tty </dev/tty" EXIT
-    stty -icanon -echo min 0 time 0 </dev/tty
-    key 1000 >/dev/null
+    # macOS では、端末の設定が途中で切られて失敗することがある (EINTR)。やり直してもだめなら、飛ばせないだけにして続ける
+    terminal() {
+      for try in 1 2 3 4 5; do
+        if stty "$@" </dev/tty 2>/dev/null; then return 0; fi
+        sleep 0.2
+      done
+      return 1
+    }
+    keys=""
+    if tty=$(terminal -g); then
+      trap "terminal $tty || true" EXIT
+      if terminal -icanon -echo min 0 time 0; then keys=1; key 1000 >/dev/null; fi
+    fi
     skip=""
     for ((at = 1; at < count; at += step)); do
       show "$5" "$at"
-      case "$(key 100)" in *[sS]*) skip=1; break ;; esac
+      if [ -n "$keys" ]; then
+        case "$(key 100)" in *[sS]*) skip=1; break ;; esac
+      fi
       left=$((all - at * block)) most=$((step * block))
       [ "$left" -lt "$most" ] || left=$most
-      part "$to" "$at" "$step" "$left" | cmp -s - <(part "$from" "$at" "$step" "$left")
+      part "$to" "$at" "$step" "$left" | cmp -s - <(part "$from" "$at" "$step" "$left") || exit 3
     done
     copy 0 1
-    part "$to" 0 1 "$block" | cmp -s - <(part "$from" 0 1 "$block")
+    part "$to" 0 1 "$block" | cmp -s - <(part "$from" 0 1 "$block") || exit 3
     if [ -n "$skip" ]; then printf "\n%s\n" "$6"; else show "$5" "$count"; echo; fi
   ' burn "$tmp/os.img" "/dev/r$disk" "$bytes" "$1" "$2" "$3" "$at" </dev/null
 }
