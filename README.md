@@ -32,11 +32,13 @@ curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi/main/make-sd.sh | bas
 ### A. microSD を挿すだけ（Mac）
 
 1. [Raspberry Pi Imager](https://www.raspberrypi.com/software/) で、**Raspberry Pi OS Lite (64-bit)** を microSD に書き込みます。途中の「Customisation」の画面（ホスト名、ユーザー、Wi-Fi など）は、**SKIP CUSTOMISATION** を押して飛ばします。飛ばしたときは、次の手順 2 を必ず実行してください。しないと、ユーザーも Wi-Fi もないままになります
-2. microSD を Mac に挿し直し、ターミナルで次を実行します
+2. microSD を Mac に挿し直します。Finder に **`bootfs`** が出たら、挿したまま、ターミナルで次を実行します
 
    ```bash
    curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi/main/make-sd.sh | bash
    ```
+
+   `bootfs` が見つからないときは「microSD を挿してください」と出て待ちます。そのまま挿し直すと、続きに進みます
 
    画面の言語、URL、向き、Wi-Fi、後から SSH で入れるようにするか、[ページを置く領域の大きさ](#大きいファイルを置けるようにする)を聞かれます。SSH のほかは Mac に保存するので、2 枚目からは Enter を押すだけです
 
