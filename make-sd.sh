@@ -21,6 +21,7 @@ umask 077
 
 OS_LIST=https://downloads.raspberrypi.com/os_list_imagingutility_v4.json # Raspberry Pi Imager と同じ一覧
 OS_NAME="Raspberry Pi OS Lite (64-bit)"
+TESTED=trixie # 動くことを確かめてある OS の世代 (Debian の名前)
 SAVED=${XDG_CONFIG_HOME:-$HOME/.config}/raspi-kiosk/settings
 MARK="# raspi-kiosk make-sd.sh"
 LANGS=(ja en ko zh-Hans zh-Hant)
@@ -58,13 +59,14 @@ quote() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
 
 main() {
   URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY="" SSH=y PAGES=""
-  local card="" disk="" about="" size pages=0 max="" new="" custom="" key="" pub zone
+  local card="" disk="" about="" url="" bytes="" sum="" size pages=0 max="" new="" custom="" key="" pub zone
 
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"; [ -z "$awake" ] || kill $awake 2>/dev/null' EXIT
 
   choose_language
   find_card # card (OS が入っている microSD の場所) か、disk (これから OS を書くもの) を決める
+  [ -z "$disk" ] || choose_os
   size=$(card_size "${disk:-$card}")
   # まだ一度も起動していないか。起動した後では、Linux がもうカードの全体に広がっている
   if [ -n "$disk" ] || unused; then new=1; fi
@@ -201,7 +203,7 @@ find_card() {
     if [ -n "$found" ] && [ "$found" = "$last" ]; then
       m "この microSD には Raspberry Pi OS が入っていません。" "This microSD has no Raspberry Pi OS." "이 microSD에는 Raspberry Pi OS가 없습니다." \
         "此 microSD 中没有 Raspberry Pi OS。" "此 microSD 中沒有 Raspberry Pi OS。"
-      may_erase "$found" || die "$(m "やめました。何も消していません" "Stopped. Nothing was erased" "중지했습니다. 아무것도 지우지 않았습니다" "已停止，没有删除任何内容" "已停止，沒有刪除任何內容")"
+      may_erase "$found" || stopped
       return
     fi
     last=$found
@@ -229,11 +231,11 @@ find_card() {
       fi
     fi
   else
-    m "この microSD の OS には対応していません。「$OS_NAME」の新しいものが要ります。" \
+    m "この microSD の OS には対応していません。「${OS_NAME}」の新しいものが要ります。" \
       "The OS on this microSD is not supported. It needs the latest $OS_NAME." \
-      "이 microSD의 OS는 지원하지 않습니다. 최신 $OS_NAME가 필요합니다." \
-      "不支持此 microSD 中的系统。需要最新的 $OS_NAME。" \
-      "不支援此 microSD 中的系統。需要最新的 $OS_NAME。"
+      "이 microSD의 OS는 지원하지 않습니다. 최신 ${OS_NAME}가 필요합니다." \
+      "不支持此 microSD 中的系统。需要最新的 ${OS_NAME}。" \
+      "不支援此 microSD 中的系統。需要最新的 ${OS_NAME}。"
     found=$(removable_disks "$card")
     if [ -n "$found" ] && may_erase "$found"; then return; fi
     die "$(m "この microSD は使えません" "This microSD cannot be used" "이 microSD는 사용할 수 없습니다" "无法使用此 microSD" "無法使用此 microSD")"
@@ -241,6 +243,10 @@ find_card() {
   [ -w "$card" ] ||
     die "$(m "microSD に書き込めません。書き込み禁止のつまみを確かめてください" "Cannot write to the microSD. Check the lock switch on the adapter" "microSD에 쓸 수 없습니다. 쓰기 금지 스위치를 확인하세요" \
       "无法写入 microSD。请检查写保护开关" "無法寫入 microSD。請檢查防寫開關")"
+}
+
+stopped() {
+  die "$(m "やめました。何も消していません" "Stopped. Nothing was erased" "중지했습니다. 아무것도 지우지 않았습니다" "已停止，没有删除任何内容" "已停止，沒有刪除任何內容")"
 }
 
 too_many() {
@@ -282,14 +288,60 @@ may_erase() {
   about=$(describe "$1")
   echo
   echo "  $about"
-  yes "$(m "中身を全部消して、最新の $OS_NAME を書きますか?" "Erase everything on it and write the latest $OS_NAME?" "내용을 모두 지우고 최신 $OS_NAME를 쓸까요?" \
-    "清除全部内容并写入最新的 $OS_NAME 吗？" "清除全部內容並寫入最新的 $OS_NAME 嗎？")" n || return 1
+  yes "$(m "中身を全部消して、$OS_NAME を書きますか?" "Erase everything on it and write $OS_NAME?" "내용을 모두 지우고 ${OS_NAME}를 쓸까요?" \
+    "清除全部内容并写入 $OS_NAME 吗？" "清除全部內容並寫入 $OS_NAME 嗎？")" n || return 1
   disk=$1 card=""
 }
 
+# 書く OS を決める (url、bytes、sum)。ふつうは最新のもの。
+# 最新が、まだ確かめていない新しい世代なら、知らせて、どちらにするかを聞く
+choose_os() {
+  local latest tested new old typed
+  curl -fsSL "$OS_LIST" -o "$tmp/list" || no_download
+  latest=$(list_os | sed -n 's/^latest //p' | head -n 1)
+  tested=$(list_os | sed 's/^[a-z]* //' | grep "^$TESTED " | head -n 1) || true
+  [ -n "$latest" ] || no_download
+  if [ "${latest%% *}" != "$TESTED" ]; then
+    new=$(capital "${latest%% *}") old=$(capital "$TESTED")
+    echo
+    m "Raspberry Pi OS が、新しい世代の $new になっています。動くことを確かめてあるのは $old です。$new では、うまく動かないかもしれません。" \
+      "Raspberry Pi OS has moved to a new generation, $new. This kiosk was tested with $old and may not work well with $new." \
+      "Raspberry Pi OS가 새 세대인 ${new}로 바뀌었습니다. 동작을 확인한 것은 ${old}입니다. ${new}에서는 제대로 동작하지 않을 수 있습니다." \
+      "Raspberry Pi OS 已更新到新一代 ${new}。已确认可用的是 ${old}。在 $new 上可能无法正常工作。" \
+      "Raspberry Pi OS 已更新到新一代 ${new}。已確認可用的是 ${old}。在 $new 上可能無法正常運作。"
+    if [ -n "$tested" ]; then
+      while :; do
+        ask typed "$(m "書く OS (1 = $old の最後の版 / 2 = $new)" "OS to write (1 = last version of $old / 2 = $new)" "쓸 OS (1 = ${old}의 마지막 버전 / 2 = $new)" \
+          "要写入的系统（1 = $old 的最后版本 / 2 = ${new}）" "要寫入的系統（1 = $old 的最後版本 / 2 = ${new}）")" 1
+        [[ ! $typed =~ ^[12]$ ]] || break
+      done
+      [ "$typed" = 2 ] || latest=$tested
+    else
+      m "$old は、もう公式の一覧にありません。" "$old is no longer in the official list." "${old}는 더 이상 공식 목록에 없습니다." "$old 已不在官方列表中。" "$old 已不在官方清單中。"
+      yes "$(m "$new を書きますか?" "Write $new?" "${new}를 쓸까요?" "写入 $new 吗？" "寫入 $new 嗎？")" n || stopped
+    fi
+  fi
+  read -r _ url bytes sum <<<"$latest"
+}
+
+# 一覧の中の 64-bit の Lite を、「latest か other、世代、url、展開後の大きさ、SHA-256」の形で出す
+list_os() {
+  awk -v name="$OS_NAME" -F '"' '
+    $2 == "name" { split("", v); kind = $4 == name ? "latest" : "other" }
+    $2 ~ /^(url|extract_size|extract_sha256)$/ { v[$2] = $3 $4; gsub(/[^A-Za-z0-9:\/._-]/, "", v[$2]); sub(/^:/, "", v[$2]) }
+    /^ *}/ && v["extract_size"] ~ /^[1-9][0-9]*$/ && v["extract_sha256"] ~ /^[0-9a-f]+$/ &&
+      v["url"] ~ /^https:\/\/downloads\.raspberrypi\.com\/.*-raspios-[a-z]+-arm64-lite\.img\.xz$/ {
+      age = v["url"]; sub(/.*-raspios-/, "", age); sub(/-.*/, "", age)
+      print kind, age, v["url"], v["extract_size"], v["extract_sha256"]
+      split("", v)
+    }' "$tmp/list"
+}
+
+capital() { printf '%s%s' "$(printf '%s' "${1:0:1}" | tr '[:lower:]' '[:upper:]')" "${1:1}"; }
+
 # 最新の OS を取ってきて、disk に書く。終わったら card に bootfs の場所を入れる
 write_os() {
-  local cache=$HOME/Library/Caches/raspi-kiosk url bytes sum file mb i
+  local cache=$HOME/Library/Caches/raspi-kiosk file mb i
   echo
   m "OS を書くために、この Mac のパスワードを入れてください。打った文字は表示されません。" \
     "Type the password of this Mac to write the OS. The characters are not shown." \
@@ -302,15 +354,6 @@ write_os() {
   awake=$!
   caffeinate -i -w $$ >/dev/null 2>&1 &
 
-  curl -fsSL "$OS_LIST" -o "$tmp/list" || no_download
-  # 一覧の中の、この OS の url、extract_size、extract_sha256
-  read -r url bytes sum <<EOF
-$(awk -v name="\"name\": \"$OS_NAME\"" 'index($0, name) { on = 1 }
-    on && /"(url|extract_size|extract_sha256)":/ { gsub(/[",]/, ""); v[$1] = $2 }
-    on && /^ *}/ { print v["url:"], v["extract_size:"], v["extract_sha256:"]; exit }' "$tmp/list")
-EOF
-  case "$url $bytes $sum" in https://downloads.raspberrypi.com/*.img.xz\ [1-9]*\ ?*) ;; *) no_download ;; esac
-
   # 2 枚目からは、取ってきたものをもう一度使う
   file=$cache/${url##*/}
   mkdir -p "$cache"
@@ -318,7 +361,7 @@ EOF
     case "$i" in "$file" | "$file.part") ;; *) rm -f "$i" ;; esac
   done
   if [ ! -f "$file" ]; then
-    m "最新の OS を取ってきています..." "Downloading the latest OS..." "최신 OS를 다운로드하는 중..." "正在下载最新的系统..." "正在下載最新的系統..."
+    m "OS を取ってきています..." "Downloading the OS..." "OS를 다운로드하는 중..." "正在下载系统..." "正在下載系統..."
     curl -fL -C - --progress-bar -o "$file.part" "$url" || no_download
     mv "$file.part" "$file"
     mb=$(($(wc -c <"$file") / 1000000))

@@ -47,6 +47,8 @@ There are two ways.
 
    After you answer [the questions](#questions-in-make-sdsh), it downloads the latest **Raspberry Pi OS Lite (64-bit)**, writes it to the microSD, and checks what was written. It asks for the password of your Mac once. Your answers are saved on the Mac, so from the second card you only confirm them
 
+   When Raspberry Pi OS moves to a new generation (it is Trixie now), it tells you and asks whether to write Trixie, which was tested, or the new one. If you just press Enter, it writes Trixie
+
    The Mac needs at least 4 GB of free space. The downloaded OS (about 560 MB) stays in `~/Library/Caches/raspi-kiosk` for the next card. You can delete it
 
    It only offers to erase a removable microSD or USB stick, and only when exactly one is inserted. It never picks a disk inside the Mac or an external hard disk or SSD
@@ -73,6 +75,7 @@ If you just press Enter, the value in `[ ]` is used. It is what your Mac is set 
 | --- | --- |
 | Language | Language of the next questions, the screens on the TV and the `kiosk` commands: `1` Japanese, `2` English, `3` Korean, `4` Simplified Chinese, `5` Traditional Chinese |
 | Erase everything? | Asked only when the microSD has no Raspberry Pi OS or has been used. Check the name and size of the disk before you type `y`. If you just press Enter, nothing is erased |
+| OS to write | Asked only when Raspberry Pi OS has moved to a new generation. `1` is the tested one, `2` the new one |
 | URL | URL to open. `-` opens [your own pages on the microSD](#show-your-own-pages-from-the-microsd) |
 | Size of PUBLIC_HTML | [Size in GB of the drive for your own pages and videos](#make-room-for-large-files). With `0`, no drive is made, and you can put up to about 400 MB of pages in `public_html` in `bootfs`. You cannot change it later. Not asked for cards smaller than 14 GB |
 | Rotation | `0` landscape, `90` portrait, `270` portrait upside down |

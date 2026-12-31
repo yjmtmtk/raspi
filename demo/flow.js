@@ -36,11 +36,11 @@ async function makeSd(io, mac) {
   L = typed - 1;
 
   // OS の入っていない microSD を見つけたところ
-  const os = { $OS_NAME: "Raspberry Pi OS Lite (64-bit)" };
+  const name = "Raspberry Pi OS Lite (64-bit)", os = { $OS_NAME: name, "${OS_NAME}": name };
   say("この microSD には Raspberry Pi OS が入っていません。");
   print();
   print(`  disk4: Built In SDXC Reader, ${size}GB, /Volumes/NO NAME`);
-  if (!await yes("erase", m("中身を全部消して、最新の $OS_NAME を書きますか?", os), "n")) {
+  if (!await yes("erase", m("中身を全部消して、$OS_NAME を書きますか?", os), "n")) {
     print();
     print(`${m("エラー")}: ${m("やめました。何も消していません")}`);
     return null;
@@ -104,7 +104,7 @@ async function makeSd(io, mac) {
   print();
   say("OS を書くために、この Mac のパスワードを入れてください。打った文字は表示されません。");
   await io.ask("Password:", "mac");
-  say("最新の OS を取ってきています...");
+  say("OS を取ってきています...");
   await io.doing("download", at => "#".repeat(Math.round(at * .3)).padEnd(30) + ` ${at.toFixed(1)}%`);
   say("取ってきた OS (${mb}MB) は、2 枚目で使えるように ~/Library/Caches/raspi-kiosk に残します。消してもかまいません。", { "${mb}": 555 });
   say("OS を展開しています...");
