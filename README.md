@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/make-sd.sh
 - Puts everything you do after the setup in one command, `kiosk`
 
 > [!NOTE]
-> **What has been tested**: preparing a microSD written with Imager, setup, Wi-Fi, USB camera, power button and landscape display, all on a real Raspberry Pi 5. TV remotes (HDMI-CEC), HDMI audio, portrait display and the Pi 4 have not been tested on real hardware yet. Writing the OS with make-sd.sh and automatic recovery were tested in a virtual environment.
+> **What has been tested**: preparing the microSD on a Mac (including writing the OS), setup, Wi-Fi, USB camera, power button and landscape display, all on a real Raspberry Pi 5. TV remotes (HDMI-CEC), HDMI audio, portrait display and the Pi 4 have not been tested on real hardware yet. Automatic recovery was tested in a virtual environment.
 
 > [!NOTE]
 > **Languages**: the screens on the TV, `make-sd.sh`, `setup.sh` and the `kiosk` commands are available in English, Japanese, Korean, and Simplified and Traditional Chinese.
