@@ -301,7 +301,17 @@ kiosk update
 
 ## 複製して台数を増やす
 
-キオスクにした microSD を、電源を切ってから抜き、Raspberry Pi Imager などでそのまま複製します。複製先の microSD は、元と同じか、それより大きい容量が必要です。
+キオスクにした microSD を、電源を切ってから抜き、丸ごと複製します。複製先の microSD は、元と同じか、それより大きい容量が必要です。Raspberry Pi Imager は書き込むだけで、microSD を読み出す機能はありません。次のどちらかで複製します。
+
+- **1 枚ずつ複製する**: 元と複製先の microSD を両方パソコンに挿し、[balenaEtcher](https://etcher.balena.io/) の「Clone drive」を使います
+- **何枚も作る**: 先に Mac で 1 つのファイルに読み出し、Raspberry Pi Imager の「Use custom」でそのファイルを選んで、必要な枚数だけ書きます。「Customisation」の画面が出たら飛ばします
+
+ファイルに読み出すには、元の microSD だけを挿して `diskutil list` で番号を調べ、下の `disk4` を 2 か所とも、その番号に変えて実行します。microSD の容量と同じ大きさのファイルができます。
+
+```bash
+diskutil unmountDisk disk4
+sudo dd if=/dev/rdisk4 of=~/kiosk.img bs=4m
+```
 
 複製した microSD を別のラズパイに挿すと、起動したときに `kiosk-1a2b3c` のようなその端末だけの名前と、新しい SSH の鍵に替えて、1 回だけ自動で再起動します。
 

@@ -2,8 +2,8 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<title>make-sd.sh の体験</title>
-<meta name="description" content="raspi-kiosk: try the questions of make-sd.sh and the screens on the TV in your browser. ラズパイのキオスクを、ブラウザで試せる見本です。">
+<title>raspi-kiosk: ラズパイを、テレビのキオスクに</title>
+<meta name="description" content="Turn a Raspberry Pi into a kiosk that shows your web page on a TV. Try the setup in your browser. ラズパイを、決めた Web ページをテレビに全画面で出すキオスクにします。作り方を、ブラウザで試せます。">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=M+PLUS+1+Code:wght@400;600&family=M+PLUS+1p:wght@500;800&display=swap">
 <style>
@@ -15,13 +15,11 @@ body{margin:0;background:var(--red);color:var(--ink);color-scheme:dark;font:500 
 header{display:flex;align-items:baseline;gap:4px 14px;flex-wrap:wrap}
 h1{font-size:23px;line-height:1.1;font-weight:800;margin:0}
 header a{color:#fff;font-size:14px;padding:4px 0}
-header p{flex-basis:100%;margin:0;font-size:13px;color:var(--soft)}
-button,select,input{font:inherit;color:inherit;min-height:44px;border-radius:10px;border:0}
+header p{flex-basis:100%;margin:0;font-size:15px}
+header small{display:block;font-size:13px;color:var(--soft)}
+button,input{font:inherit;color:inherit;min-height:44px;border-radius:10px;border:0}
 button{cursor:pointer;padding:6px 14px;background:var(--deep)}
 :focus-visible{outline:3px solid var(--leaf);outline-offset:2px}
-.set{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) auto;gap:8px;align-items:end}
-label{font-size:13px;color:var(--soft);display:grid;gap:2px}
-select{width:100%;background:var(--deep);color:#fff;font-size:16px;padding:0 8px;text-overflow:ellipsis}
 .desk{flex:1;min-height:280px;position:relative;isolation:isolate;overflow:hidden;border-radius:12px;background:#2c6577;padding:10px;display:grid;gap:8px;grid-template:"win cards" minmax(0,1fr) "dock dock" auto/minmax(0,1fr) 108px}
 .desk::before{content:"";position:absolute;z-index:-1;inset:45% -20% -60% 15%;border-radius:50%;background:#245564}
 #cards{grid-area:cards;display:flex;flex-direction:column;align-items:center;gap:12px;min-height:0}
@@ -70,21 +68,18 @@ select{width:100%;background:var(--deep);color:#fff;font-size:16px;padding:0 8px
 #hint{margin:0;font-size:14px;min-height:21px}
 #picks{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:3px}
 #picks button{flex:none;font-size:15px}
-#picks .bad{background:none;box-shadow:inset 0 0 0 2px var(--soft)}
 form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin:0}
 input{background:#fff;color:#1b1b1f;padding:0 14px;font-size:16px;color-scheme:light}
 input::placeholder{color:#6b6470}
 .go{background:var(--leaf);color:#1c2500;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 [hidden]{display:none!important}
-nav{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--deep);border-radius:12px;padding:4px}
-nav a{color:#fff;text-decoration:none;text-align:center;border-radius:9px;min-height:40px;display:grid;place-items:center;font-size:15px}
+nav{display:grid;grid-template-columns:repeat(3,auto);gap:4px;background:var(--deep);border-radius:12px;padding:4px}
+nav a{color:#fff;text-decoration:none;border-radius:9px;min-height:40px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:14px;line-height:1.15}
+nav b{flex:none;width:21px;height:21px;border-radius:50%;background:#ffffff2e;display:grid;place-items:center;font-size:12px}
+nav [aria-current] b{background:var(--red);color:#fff}
 nav a[aria-current]{background:#fff;color:var(--red);font-weight:800}
 main{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
-#stages{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:3px;flex:none}
-#stages button{flex:none;font-size:14px}
-#stages [aria-current]{background:#fff;color:var(--red);font-weight:800}
 #room{flex:1;min-height:180px;overflow:auto;overscroll-behavior:contain;display:flex;border-radius:12px;background:var(--deep)}
-#how{margin:0;flex:none;font-size:14px;font-weight:800}
 #mount{position:relative;flex:none;margin:auto}
 #set{position:absolute;left:50%;top:50%;background:#1d1e22;border-radius:9px;box-shadow:inset 0 0 0 1.5px #6d7079,0 5px 18px #0006;transition:rotate .5s}
 #set::after{content:"TV";position:absolute;inset:auto 0 0;text-align:center;font-size:13px;font-weight:800;letter-spacing:.2em;line-height:28px;color:#fff}
@@ -106,40 +101,26 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
 #vol i{display:block;height:100%;background:#fff}
 .pad{flex:none;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
 .pad button{padding:4px;font-size:14px;line-height:1.2;touch-action:manipulation}
-.pad [data-k=ArrowDown]{grid-column:3}.pad #fit{grid-column:4/6}
+.pad [data-k=ArrowUp]{grid-column:3}.pad [data-k=louder]{grid-column:5}.pad #open{grid-column:1/3}.pad [data-k=ArrowDown]{grid-column:3}.pad #fit{grid-column:4/6}
+.pad small{font-weight:500}.pad :disabled{background:var(--deep);color:#ffffff80;cursor:default}
+#remote{flex:none;display:grid;gap:10px}
+.use{justify-self:center;color:#fff;font-weight:800;min-height:44px;display:grid;place-items:center;text-underline-offset:4px}
 .pad .ok{background:#fff;color:var(--red);font-weight:800}
-.pad .lime{background:var(--leaf);color:#1c2500;font-weight:800}
+.pad .lime:enabled{background:var(--leaf);color:#1c2500;font-weight:800}
 #say{margin:0;font-size:14px;min-height:42px;flex:none}
 @media(min-width:700px){.pad{max-width:560px;width:100%;margin:auto}}
-@media(max-width:699px){.app:has(#tv-view:not([hidden])) header p{display:none}}
+@media(max-width:699px){.app:has(#tv-view:not([hidden]),#desk:not(.home)) header p{display:none}nav a{font-size:13px;gap:4px}nav b{width:18px;height:18px;font-size:11px}:lang(en) h1{font-size:20px}}
 </style>
 </head>
 <body>
 <div class="app">
   <header>
-    <h1>make-sd.sh の体験</h1>
+    <h1>ラズパイを、テレビのキオスクに</h1>
     <a id="ui"></a><a href="https://github.com/yjmtmtk/raspi-kiosk">GitHub</a>
-    <p>見本なので、microSD には何も書きません。入れた文字は、保存も送信もしません。</p>
+    <p>電源を入れると、決めた Web ページを全画面で出します。作り方を、ここで試せます。<small>見本なので、microSD には書かず、入れた文字も送りません。</small></p>
   </header>
-  <nav><a href="#mac">Mac で準備</a><a href="#tv">テレビの画面</a></nav>
+  <nav><a href="#mac"><b>1</b><span>Mac で準備</span></a><a href="#start"><b>2</b><span>挿して起動</span></a><a href="#tv"><b>3</b><span>リモコンで操作</span></a></nav>
   <main id="mac-view">
-  <div class="set">
-    <label>Mac の言語<select id="mac">
-      <option value="0">日本語</option><option value="1">English (UK)</option><option value="2">한국어</option><option value="3">简体中文</option><option value="4">繁體中文</option><option value="5">Français</option>
-    </select></label>
-    <label>どんなとき<select id="scene">
-      <option value="first">1 枚目を作る</option>
-      <option value="again">2 枚目を作る（前回の答えがある）</option>
-      <option value="none">microSD がまだ挿さっていない</option>
-      <option value="imager">Imager で Wi-Fi などを設定済み</option>
-      <option value="ethernet">Mac の Wi-Fi が分からない</option>
-      <option value="small">8GB の小さい microSD</option>
-      <option value="two">microSD が 2 枚挿さっている</option>
-      <option value="old">対応していない OS の microSD</option>
-      <option value="locked">書き込み禁止の microSD</option>
-    </select></label>
-    <button id="again" type="button">最初から</button>
-  </div>
   <div class="desk home" id="desk" role="group" aria-label="Mac のデスクトップ">
   <div id="cards" aria-live="polite"></div>
   <section class="win" aria-label="ターミナル">
@@ -162,14 +143,15 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
   </section>
   </main>
   <main id="tv-view" hidden>
-    <div id="stages"></div>
-    <p id="how" aria-live="polite"></p>
     <div id="room"><div id="mount"><i id="stand"></i><div id="set"><div id="panel"><div id="tv"></div></div><b id="lamp"></b></div></div></div>
     <p id="say" aria-live="polite"></p>
-    <div class="pad" id="pad">
-      <button data-k="Escape">戻る</button><button data-k="five" class="lime">戻る<br>5 回</button><button data-k="ArrowUp" aria-label="上">▲</button><button data-k="power">電源</button><button data-k="hold">電源<br>長押し</button>
-      <button data-k="louder">音量 +</button><button data-k="ArrowLeft" aria-label="左">◀</button><button data-k="Enter" class="ok">決定</button><button data-k="ArrowRight" aria-label="右">▶</button><button data-k="mute">消音</button>
-      <button data-k="softer">音量 −</button><button data-k="spin">テレビを<br>回す</button><button data-k="ArrowDown" aria-label="下">▼</button><button data-k="size" id="fit">全体を見る</button>
+    <div id="remote">
+      <div class="pad" id="pad">
+        <button data-k="power">電源</button><button data-k="ArrowUp" aria-label="上">▲</button><button data-k="louder">音量 +</button>
+        <button data-k="Escape">戻る</button><button data-k="ArrowLeft" aria-label="左">◀</button><button data-k="Enter" class="ok">決定</button><button data-k="ArrowRight" aria-label="右">▶</button><button data-k="softer">音量 −</button>
+        <button data-k="five" class="lime" id="open"><span>設定を開く</span><br><small>戻るを 5 回</small></button><button data-k="ArrowDown" aria-label="下">▼</button><button data-k="size" id="fit">大きく見る</button>
+      </div>
+      <a class="use" href="https://github.com/yjmtmtk/raspi-kiosk/blob/main/README.ja.md#導入する">使ってみる（GitHub の手順へ）</a>
     </div>
   </main>
 </div>
