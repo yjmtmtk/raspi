@@ -27,7 +27,7 @@ const DO = {
       ["名前", "kiosk-1a2b3c.local"],
       ["ネットワーク", S.ssid ? ["{0}（電波 {1}%）", S.ssid, 82] : "有線 LAN"],
       ["IP アドレス", "192.168.1.23"],
-      ["microSD の空き", S.pages ? `${26 - S.pages} GB / ${31 - S.pages} GB` : "26 GB / 31 GB"],
+      ["microSD の空き", S.pages ? `${27 - S.pages} GB / ${32 - S.pages} GB` : "27 GB / 32 GB"],
       ...(S.pages ? [["PUBLIC_HTML の空き", `${S.pages.toFixed(1)} GB / ${S.pages} GB`]] : []),
       ["バージョン", ["{0} に導入 / Chromium {1}", "2026-12-31", "156"]],
     ],
