@@ -29,7 +29,7 @@ button{cursor:pointer;padding:6px 14px;background:var(--deep)}
 @keyframes pop{from{scale:.3;opacity:0}}
 @keyframes open{from{scale:.15;translate:0 40%;opacity:0}}
 #dock{grid-area:dock;justify-self:center;display:flex;gap:6px;background:#ffffff38;border-radius:16px;padding:6px 8px}
-#dock button{background:none;padding:2px 6px;min-width:76px;display:grid;justify-items:center;gap:1px;font-size:12px;line-height:1.25;border-radius:12px;position:relative}
+#dock button{align-content:start;background:none;padding:2px 6px;min-width:76px;display:grid;justify-items:center;gap:1px;font-size:12px;line-height:1.25;border-radius:12px;position:relative}
 #dock button:disabled{cursor:default}
 #dock svg{width:42px;height:42px}
 #dock .on::after{content:"";width:5px;height:5px;border-radius:50%;background:#fff}
@@ -109,7 +109,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
 .pad .lime:enabled{background:var(--leaf);color:#1c2500;font-weight:800}
 #say{margin:0;font-size:14px;min-height:42px;flex:none}
 @media(min-width:700px){.pad{max-width:560px;width:100%;margin:auto}}
-@media(max-width:699px){.app:has(#tv-view:not([hidden]),#desk:not(.home)) header p{display:none}nav a{font-size:13px;gap:4px}nav b{width:18px;height:18px;font-size:11px}:lang(en) h1{font-size:20px}}
+@media(max-width:699px){.app:has(#tv-view:not([hidden]),#desk:not(.home)) header p{display:none}nav a{font-size:13px;gap:4px}nav b{width:18px;height:18px;font-size:11px}h1{font-size:21px}:lang(en) h1{font-size:20px}}
 </style>
 </head>
 <body>
@@ -128,7 +128,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
     <pre id="out" aria-live="polite" tabindex="0"></pre>
   </section>
   <div id="dock" role="group" aria-label="Dock">
-    <button type="button" id="imager"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="11" fill="#fff"/><path d="M15 9h13l6 6v24H15z" fill="#b5123e"/><path d="M19 12v5m4-5v5m4-5v5" stroke="#ffd3de" stroke-width="2"/><path d="M24.5 21v11m-5-5 5 5 5-5" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>Imager</button>
+    <button type="button" id="imager"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="11" fill="#fff"/><path d="M15 9h13l6 6v24H15z" fill="#b5123e"/><path d="M19 12v5m4-5v5m4-5v5" stroke="#ffd3de" stroke-width="2"/><path d="M24.5 21v11m-5-5 5 5 5-5" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>Raspberry Pi<br>Imager</button>
     <button type="button" id="terminal" class="next"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="11" fill="#17181c" stroke="#8b8f9a" stroke-width="1.5"/><path d="m12 15 8 7-8 7M24 31h11" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>ターミナル<span class="tip" id="tip">ターミナルをクリックして</span></button>
   </div>
   <button type="button" id="plug" hidden><svg viewBox="0 0 112 52" aria-hidden="true"><g class="sd"><path d="M2 25.500a1 1 0 0 1 1-1h5l1.500 1.500h2.500a1 1 0 0 1 1 1v6.500a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" fill="#22242b"/><path d="M9.500 27.500h2.800M9.500 29.200h2.800M9.500 30.900h2.800M9.500 32.600h2.800" stroke="#e8c15a" stroke-width="1"/></g><rect x="20" y="14" width="46" height="31" rx="3" fill="#2f8f55"/><path d="M20 25h5v10h-5" fill="none" stroke="#1d6b3c" stroke-width="1.200"/><rect x="33" y="23" width="11" height="11" rx="1" fill="#17181c"/><path d="M28 17.500h24" stroke="#e8c15a" stroke-width="2.500" stroke-dasharray="1.500 1"/><path d="M59 17h9v7h-9zM59 26h9v7h-9zM59 35h9v7h-9z" fill="#c9ccd4"/><path d="M39 43v6h52V38" fill="none" stroke="#17181c" stroke-width="2.500"/><rect x="36" y="41" width="6" height="4" fill="#c9ccd4"/><rect x="74" y="6" width="36" height="26" rx="3" fill="#17181c"/><rect class="lit" x="77" y="9" width="30" height="19" fill="#c4e86b"/><path d="M92 32v6m-9 0h18" stroke="#6d7079" stroke-width="3"/></svg><span><span>ラズパイに挿して</span><br><span>テレビで起動</span></span></button>
