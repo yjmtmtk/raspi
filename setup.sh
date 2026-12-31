@@ -43,6 +43,7 @@ FILES=(
   /etc/cloud/cloud-init.disabled
   /etc/NetworkManager/conf.d/50-kiosk-wifi.conf
   /etc/chromium/policies/managed/kiosk.json
+  /etc/fonts/conf.d/50-kiosk.conf
   /etc/systemd/logind.conf.d/50-kiosk.conf
   /etc/sudoers.d/kiosk
   /usr/local/bin/kiosk
@@ -157,9 +158,10 @@ setup() {
     -o DPkg::Lock::Timeout=300 -o APT::Keep-Downloaded-Packages=false \
     sway chromium python3 fuzzel wob \
     pipewire pipewire-pulse wireplumber rtkit \
-    fonts-noto-cjk \
+    fonts-liberation fonts-noto-color-emoji \
     cec-utils v4l-utils ir-keytable ||
     die "パッケージを入れられませんでした。ネットワークと SD カードの空きを確かめてください"
+  install_cjk
 
   step "いまの設定の控え" "Backing up settings"
   exists "$BEFORE" || save "$BEFORE"
@@ -296,6 +298,34 @@ finish() {
     echo "直してから、同じコマンドをもう一度実行してください。繰り返すときは、この表示をそのまま控えてください。"
   } >&2
   exit "$code"
+}
+
+# 日本語、韓国語、中国語の字。太さを細かく変えられるもの (バリアブル) は Debian にないので、配布元から取る。
+# 取れなければ、Debian にある、ふつうと太字だけのものを使う
+install_cjk() {
+  local dir=/usr/local/share/fonts/kiosk sum path file
+  sudo mkdir -p "$dir"
+  while read -r sum path; do
+    file=$dir/${path##*/}
+    ! echo "$sum  $file" | sha256sum -c --status 2>/dev/null || continue
+    echo "フォントを取っています: ${path##*/}"
+    if ! sudo curl -fsSL --retry 3 --connect-timeout 10 --speed-limit 10000 --speed-time 30 \
+      -o "$file.new" "https://raw.githubusercontent.com/notofonts/noto-cjk/$path" ||
+      ! echo "$sum  $file.new" | sha256sum -c --status; then
+      echo "注意: 太さを細かく変えられるフォントを取れませんでした。ふつうと太字だけのものを使います。"
+      sudo rm -rf "$dir"
+      sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        -o DPkg::Lock::Timeout=300 -o APT::Keep-Downloaded-Packages=false fonts-noto-cjk ||
+        die "フォントを入れられませんでした。ネットワークと SD カードの空きを確かめてください"
+      return
+    fi
+    sudo mv "$file.new" "$file"
+  done <<'EOF'
+d3d8256cdec8dbcb3552284bc6b20c734dd60c2ee9df83b5758e34807c4bac32 523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/Variable/OTC/NotoSansCJK-VF.otf.ttc
+24720ea76c8b13e822059d155cefb0f9f6be1cfdee1e2bb67b61c96067de42c9 9b0f1436e455d902de067a2501422e5dc71ad16b/Serif/Variable/OTC/NotoSerifCJK-VF.otf.ttc
+EOF
+  # 両方あると、ふつうと太字だけのほうが使われることがある
+  [ ! -e /usr/share/doc/fonts-noto-cjk ] || sudo apt-get remove -y -o DPkg::Lock::Timeout=300 fonts-noto-cjk
 }
 
 # FILES のいまの状態を控える。書き終えてから名前を付けるので、半端な控えは残らない
@@ -3415,6 +3445,23 @@ EOF
   put 644 /etc/chromium/policies/managed/kiosk.json <<'EOF'
 { "TranslateEnabled": false }
 EOF
+
+  # 英数字は Liberation Sans にする。標準の DejaVu Sans には白黒の顔文字が入っていて、カラーの絵文字より先に使われる
+  local generic font tag region
+  {
+    echo '<?xml version="1.0"?>'
+    echo '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">'
+    echo '<fontconfig>'
+    echo '<alias><family>sans-serif</family><prefer><family>Liberation Sans</family></prefer></alias>'
+    # 同じ漢字でも、言語ごとの字の形で出す
+    while read -r generic font; do
+      while read -r tag region; do
+        echo "<match target=\"pattern\"><test name=\"lang\"><string>$tag</string></test><test name=\"family\"><string>$generic</string></test><edit name=\"family\" mode=\"prepend\" binding=\"strong\"><string>$font $region</string></edit></match>"
+      done < <(printf '%s\n' "ja JP" "ko KR" "zh-cn SC" "zh-tw TC" "zh-hk HK")
+    done < <(printf '%s\n' "sans-serif Noto Sans CJK" "serif Noto Serif CJK")
+    echo '</fontconfig>'
+  } | put 644 /etc/fonts/conf.d/50-kiosk.conf
+  sudo fc-cache
 
   # Wi-Fi の省電力は、通信の遅れと途切れのもとになる
   put 644 /etc/NetworkManager/conf.d/50-kiosk-wifi.conf <<'EOF'
