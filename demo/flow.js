@@ -1,5 +1,5 @@
 // make-sd.sh で 1 枚目を作るときの流れを写したもの。文は words.js (make-sd.sh から自動で取り出したもの) から引く。
-// io.print(行) / io.ask(質問, 種類) / io.write() / io.sofar(ここまでの答え) を外から渡す
+// io.print(行) / io.ask(質問, 種類) / io.doing(作業, 進み具合の文) / io.sofar(ここまでの答え) を外から渡す
 const LANGS = ["ja", "en", "ko", "zh-Hans", "zh-Hant"];
 const NAMES = ["日本語", "English", "한국어", "简体中文", "繁體中文"];
 
@@ -35,8 +35,20 @@ async function makeSd(io, mac) {
   do typed = await ask("lang", "1-5", String(L + 1), `${L + 1} ${NAMES[L]}`); while (!/^[1-5]$/.test(typed));
   L = typed - 1;
 
+  // OS の入っていない microSD を見つけたところ
+  const name = "Raspberry Pi OS Lite (64-bit)", os = { $OS_NAME: name, "${OS_NAME}": name };
+  say("この microSD には Raspberry Pi OS が入っていません。");
   print();
-  print(`microSD: /Volumes/bootfs (${size}GB)`);
+  print(`  disk4: Built In SDXC Reader, ${size}GB, /Volumes/NO NAME`);
+  say("USB メモリも候補に出ます。名前と大きさが、使う microSD のものか確かめてください。");
+  if (!await yes("erase", m("中身を全部消して、$OS_NAME を書きますか?", os), "n")) {
+    print();
+    print(`${m("エラー")}: ${m("やめました。何も消していません")}`);
+    return null;
+  }
+
+  print();
+  print(`microSD: disk4 (${size}GB)`);
 
   print();
   s.url = await ask("url", m("表示する URL (- = microSD の public_html か、専用の領域 PUBLIC_HTML に置いたページ)"), "-");
@@ -91,8 +103,19 @@ async function makeSd(io, mac) {
   s.ssh = await yes("ssh", "SSH", s.ssh) ? "y" : "n";
 
   print();
+  say("OS を書くために、この Mac のパスワードを入れてください。打った文字は表示されません。");
+  await io.ask("Password:", "mac");
+  say("OS を取ってきています...");
+  await io.doing("download", at => "#".repeat(Math.round(at * .3)).padEnd(30) + ` ${at.toFixed(1)}%`);
+  say("取ってきた OS (${mb}MB) は、2 枚目で使えるように ~/Library/Caches/raspi-kiosk に残します。消してもかまいません。", { "${mb}": 555 });
+  say("OS を展開しています...");
+  await io.doing("expand");
+  await io.doing("burn", at => `${m("OS を書いています")}... ${at}%`);
+  await io.doing("check", at => `${m("正しく書けたか確かめています (s で飛ばす)")}... ${at}%`);
+
+  print();
   say("microSD に書いています...");
-  await io.write();
+  await io.doing("settings");
   if (!s.url) {
     say("書き終わりました。microSD の public_html に index.html などのページを置いてください。何も置かなければ、使い方のページが出ます。");
     say("置いたら、取り出してから抜いてください。ページは、導入した後でも置き換えられます。");

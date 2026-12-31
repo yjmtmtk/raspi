@@ -33,13 +33,13 @@ button{cursor:pointer;padding:6px 14px;background:var(--deep)}
 #dock button:disabled{cursor:default}
 #dock svg{width:46px;height:46px}
 #dock .on::after{content:"";width:5px;height:5px;border-radius:50%;background:#fff}
-@media(hover:hover){#dock button:hover::before{content:attr(aria-label);position:absolute;bottom:calc(100% + 12px);left:50%;translate:-50%;white-space:nowrap;background:#2b2d33;color:#fff;font-size:13px;padding:3px 10px;border-radius:7px}.home #terminal:hover::before{display:none}#dock:has(#imager:hover) .tip{visibility:hidden}}
+@media(hover:hover){#dock button:hover::before{content:attr(aria-label);position:absolute;bottom:calc(100% + 12px);left:50%;translate:-50%;white-space:nowrap;background:#2b2d33;color:#fff;font-size:13px;padding:3px 10px;border-radius:7px}.home #terminal:hover::before{display:none}}
 .tip{position:absolute;bottom:calc(100% + 18px);left:50%;translate:-50%;white-space:nowrap;background:#fff;color:#1b1b1f;font-size:16px;font-weight:800;padding:9px 16px;border-radius:12px;box-shadow:0 4px 14px #0006;animation:tip 1.2s ease-in-out .3s infinite alternate}
 .tip::after{content:"";position:absolute;top:calc(100% - 1px);left:50%;translate:-50%;border:9px solid transparent;border-top-color:#fff;border-bottom:0}
-#dock .tip{display:none}.home:not(.imaging) #dock .tip{display:block}
+#dock .tip{display:none}.home #dock .tip{display:block}
 @keyframes tip{to{transform:translateY(7px)}}
 .home .win{visibility:hidden;animation:none}
-.home:not(.imaging) #dock .next{background:#ffffff4d}
+.home #dock .next{background:#ffffff4d}
 #plug{grid-area:dock;justify-self:end;align-self:end;display:flex;align-items:center;gap:10px;background:#fff;color:#1b1b1f;font-weight:800;font-size:15px;line-height:1.35;text-align:left;padding:9px 14px 9px 10px;border-radius:14px;box-shadow:0 4px 14px #0006;animation:pop .35s cubic-bezier(.2,1.5,.5,1),tip 1.2s ease-in-out .8s 6 alternate}
 #plug svg{width:130px;flex:none}
 #plug .sd{animation:slot 2.4s ease-in-out infinite}
@@ -47,15 +47,6 @@ button{cursor:pointer;padding:6px 14px;background:var(--deep)}
 @keyframes slot{0%,15%{transform:none}45%,100%{transform:translateX(16px)}}
 @keyframes lit{0%{fill:#3a3c44}55%,100%{fill:#c4e86b}}
 @media(max-width:899px){#dock:has(~#plug:not([hidden])){display:none!important}}
-#written{z-index:1;display:none;grid-area:win;place-self:center;width:min(100%,430px);background:#fff;color:#1b1b1f;color-scheme:light;border-radius:12px;box-shadow:0 6px 24px #0007}
-.imaging #written{display:grid}.imaging #dock button{opacity:1}
-#written .bar{border-radius:12px 12px 0 0}
-#written h2{margin:12px 18px 4px;font-size:20px;color:var(--red)}
-#written dl{margin:0 18px;display:grid;grid-template-columns:auto 1fr;gap:3px 14px;font-size:14px}
-#written dt{color:#5c5f68}#written dd{white-space:nowrap;margin:0;font-weight:800}
-#finish{justify-self:end;margin:10px 18px 16px;padding:6px 22px;background:var(--red);color:#fff;font-weight:800;position:relative}
-#finish .tip{bottom:auto;top:calc(100% + 28px);left:auto;right:-6px;translate:none;color:#1b1b1f}
-#finish .tip::after{top:auto;bottom:calc(100% - 1px);left:auto;right:46px;translate:none;border:9px solid transparent;border-bottom-color:#fff;border-top:0}
 @media(max-width:699px){
 .desk{grid-template:"cards" auto "win" minmax(0,1fr) "dock" auto/minmax(0,1fr);padding:8px;gap:6px}
 .win:has(~#plug:not([hidden])){min-height:120px}
@@ -119,7 +110,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
 .pad .lime:enabled{background:var(--leaf);color:#1c2500;font-weight:800}
 #say{margin:0;font-size:14px;min-height:42px;flex:none}
 @media(min-width:700px){.pad{max-width:560px;width:100%;margin:auto}}
-@media(max-width:699px){.app:has(#tv-view:not([hidden]),#desk:not(.home)) header p{display:none}#written dl{font-size:13px}nav a{font-size:13px;gap:4px}nav b{width:18px;height:18px;font-size:11px}h1{font-size:21px}:lang(en) h1{font-size:20px}}
+@media(max-width:699px){.app:has(#tv-view:not([hidden]),#desk:not(.home)) header p{display:none}nav a{font-size:13px;gap:4px}nav b{width:18px;height:18px;font-size:11px}h1{font-size:21px}:lang(en) h1{font-size:20px}}
 </style>
 </head>
 <body>
@@ -133,18 +124,11 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
   <main id="mac-view">
   <div class="desk home" id="desk" role="group" aria-label="Mac のデスクトップ">
   <div id="cards" aria-live="polite"></div>
-  <section id="written" aria-label="Raspberry Pi Imager">
-    <div class="bar"><i></i><i></i><i></i><span>Raspberry Pi Imager</span></div>
-    <h2>Write complete!</h2>
-    <dl><dt>Device</dt><dd>Raspberry Pi 5</dd><dt>OS</dt><dd>Raspberry Pi OS Lite (64-bit)</dd><dt>Storage</dt><dd>microSD (32GB)</dd></dl>
-    <button type="button" id="finish">FINISH<span class="tip">FINISH をクリックして</span></button>
-  </section>
   <section class="win" aria-label="ターミナル">
     <div class="bar"><i></i><i></i><i></i><span>ターミナル</span></div>
     <pre id="out" aria-live="polite" tabindex="0"></pre>
   </section>
   <div id="dock" role="group" aria-label="Dock">
-    <button type="button" id="imager" aria-label="Raspberry Pi Imager"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="11" fill="#fff"/><path d="M15 9h13l6 6v24H15z" fill="#b5123e"/><path d="M19 12v5m4-5v5m4-5v5" stroke="#ffd3de" stroke-width="2"/><path d="M24.5 21v11m-5-5 5 5 5-5" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button type="button" id="terminal" class="next" aria-label="ターミナル"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="11" fill="#17181c" stroke="#8b8f9a" stroke-width="1.5"/><path d="m12 15 8 7-8 7M24 31h11" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tip" id="tip">ターミナルをクリックして</span></button>
   </div>
   <button type="button" id="plug" hidden><svg viewBox="0 0 112 52" aria-hidden="true"><g class="sd"><path d="M2 25.500a1 1 0 0 1 1-1h5l1.500 1.500h2.500a1 1 0 0 1 1 1v6.500a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" fill="#22242b"/><path d="M9.500 27.500h2.800M9.500 29.200h2.800M9.500 30.900h2.800M9.500 32.600h2.800" stroke="#e8c15a" stroke-width="1"/></g><rect x="20" y="14" width="46" height="31" rx="3" fill="#2f8f55"/><path d="M20 25h5v10h-5" fill="none" stroke="#1d6b3c" stroke-width="1.200"/><rect x="33" y="23" width="11" height="11" rx="1" fill="#17181c"/><path d="M28 17.500h24" stroke="#e8c15a" stroke-width="2.500" stroke-dasharray="1.500 1"/><path d="M59 17h9v7h-9zM59 26h9v7h-9zM59 35h9v7h-9z" fill="#c9ccd4"/><path d="M39 43v6h52V38" fill="none" stroke="#17181c" stroke-width="2.500"/><rect x="36" y="41" width="6" height="4" fill="#c9ccd4"/><rect x="74" y="6" width="36" height="26" rx="3" fill="#17181c"/><rect class="lit" x="77" y="9" width="30" height="19" fill="#c4e86b"/><path d="M92 32v6m-9 0h18" stroke="#6d7079" stroke-width="3"/></svg><span><span>ラズパイに挿して</span><br><span>テレビで起動</span></span></button>

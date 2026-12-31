@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/make-sd.sh
 - Puts everything you do after the setup in one command, `kiosk`
 
 > [!NOTE]
-> **What has been tested**: preparing the microSD on a Mac, setup, Wi-Fi, USB camera, power button and landscape display, all on a real Raspberry Pi 5. TV remotes (HDMI-CEC), HDMI audio, portrait display and the Pi 4 have not been tested on real hardware yet. Automatic recovery was tested in a virtual environment.
+> **What has been tested**: preparing the microSD on a Mac (including writing the OS), setup, Wi-Fi, USB camera, power button and landscape display, all on a real Raspberry Pi 5. TV remotes (HDMI-CEC), HDMI audio, portrait display and the Pi 4 have not been tested on real hardware yet. Automatic recovery was tested in a virtual environment.
 
 > [!NOTE]
 > **Languages**: the screens on the TV, `make-sd.sh`, `setup.sh` and the `kiosk` commands are available in English, Japanese, Korean, and Simplified and Traditional Chinese.
@@ -38,21 +38,28 @@ There are two ways.
 
 ### A. Just insert the microSD (Mac)
 
-1. Write **Raspberry Pi OS Lite (64-bit)** to the microSD with [Raspberry Pi Imager](https://www.raspberrypi.com/software/). When it shows the "Customisation" screens (hostname, user, Wi-Fi and so on), press **SKIP CUSTOMISATION**. If you skip them, you must do step 2. Otherwise the Raspberry Pi has no user and no Wi-Fi
-2. Take the microSD out of the Mac and insert it again. When **`bootfs`** appears in Finder, leave the card in and run this in Terminal
+1. Insert the microSD in the Mac. It can be empty or used for something else before. You are asked before anything is erased
+2. Run this in Terminal
 
    ```bash
    curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/make-sd.sh | bash
    ```
 
-   If it cannot find `bootfs`, it asks you to insert the microSD and waits. Insert the card again and it carries on
+   After you answer [the questions](#questions-in-make-sdsh), it downloads the latest **Raspberry Pi OS Lite (64-bit)**, writes it to the microSD, and checks what was written (press `s` to skip the check). It asks for the password of your Mac once. Your answers are saved on the Mac, so from the second card you only confirm them
 
-   Answer [the questions](#questions-in-make-sdsh). Your answers are saved on the Mac, so from the second card you only press Enter
+   When Raspberry Pi OS moves to a new generation (it is Trixie now), or there is a newer version than the one you downloaded before, it tells you and asks which OS to write. If you just press Enter, it writes the latest version of Trixie, which was tested
+
+   The Mac needs at least 4 GB of free space. The downloaded OS (about 560 MB) stays in `~/Library/Caches/raspi-kiosk` for the next card, until a newer version of the same generation is downloaded. You can delete it
+
+   It only offers to erase a removable microSD or USB stick, and only when exactly one is inserted. It never picks a disk inside the Mac or an external hard disk or SSD
+
 3. Put the microSD in the Raspberry Pi, connect the screen, and switch it on. The Raspberry Pi downloads the latest `setup.sh`, runs it, and becomes a kiosk in about 10 minutes the first time. The screen shows the progress. After that, it starts in 20 to 30 seconds (measured on a Pi 5, depends on the network)
 
 If the screen says "Cannot connect to the internet", the Wi-Fi password may be wrong. Start again from step 2.
 
-The microSD holds only your answers and an instruction to download and run `setup.sh` on the first boot. Even a card you made some time ago installs the version that is the latest when you switch it on.
+You can also use a microSD that you wrote with [Raspberry Pi Imager](https://www.raspberrypi.com/software/) (**Raspberry Pi OS Lite (64-bit)**). Then the OS is not written again, and it starts with the questions. In Imager, you can press **SKIP CUSTOMISATION** on the "Customisation" screens (hostname, user, Wi-Fi and so on). Use this way if make-sd.sh cannot write the OS.
+
+Besides the OS, the microSD holds only your answers and an instruction to download and run `setup.sh` on the first boot. Even a card you made some time ago installs the version that is the latest when you switch it on.
 
 To log in, use `ssh pi@name.local`. Every device gets its own name, like `kiosk-1a2b3c`. You can see it on the screen during the setup and on the [settings page](#settings-on-the-tv). You log in with the SSH key of your Mac, so there is no password. If the setup fails, look at `kiosk-log.txt` on the microSD.
 
@@ -67,6 +74,9 @@ If you just press Enter, the value in `[ ]` is used. It is what your Mac is set 
 | Question | Answer |
 | --- | --- |
 | Language | Language of the next questions, the screens on the TV and the `kiosk` commands: `1` Japanese, `2` English, `3` Korean, `4` Simplified Chinese, `5` Traditional Chinese |
+| Erase everything? | Asked when the microSD has no Raspberry Pi OS. USB sticks are offered too, so check the name and size of the disk before you type `y`. If you just press Enter, nothing is erased |
+| microSD already used | `1` erase everything and start over with the OS, `2` keep the OS and write only the settings, `3` stop. If you just press Enter, it stops and changes nothing |
+| OS to write | Asked when a new generation or version is out and there is more than one to choose from. Pick a number. With "already downloaded", there is no download to wait for, and the card gets the same version as before |
 | URL | URL to open. `-` opens [your own pages on the microSD](#show-your-own-pages-from-the-microsd) |
 | Size of PUBLIC_HTML | [Size in GB of the drive for your own pages and videos](#make-room-for-large-files). With `0`, no drive is made, and you can put up to about 400 MB of pages in `public_html` in `bootfs`. You cannot change it later. Not asked for cards smaller than 14 GB |
 | Rotation | `0` landscape, `90` portrait, `270` portrait upside down |

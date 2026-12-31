@@ -4,6 +4,7 @@ const $ = id => document.getElementById(id);
 // 質問ごとの説明と、押せる答え
 const KINDS = {
   lang: ["テレビに出る言葉も、この言語になります。", NAMES.map((name, i) => [String(i + 1), name])],
+  erase: ["名前と大きさを見て、消してよい microSD なら y で進みます。", [["", "Enter だけ → n やめる"]], ["y", "y 消して書く"]],
   url: ["テレビに出したいページです。自分で作ったページを置くなら、そのまま Enter。", [["https://example.com/", "https://example.com/"]]],
   pages: ["自分のページや動画を置く場所の大きさです。", []],
   rotate: ["テレビを縦に置くなら、90 か 270 です。", [["90", "90 縦"], ["270", "270 縦（上下が逆）"]]],
@@ -11,6 +12,16 @@ const KINDS = {
   password: ["見本なので、そのまま Enter で進めます。", [["sample-pass", "sample-pass"]]],
   country: ["Mac の設定から、自動で入ります。", []],
   ssh: ["あとから Mac で直せるようにするかどうかです。", [["n", "n 入れない"]]],
+  mac: ["本物では、ここで Mac のパスワードを打ちます。見本では何も打たずに進めます。", []],
+};
+
+// OS を書くあいだの説明と、見本でかける時間 (ミリ秒)
+const DOING = {
+  download: ["OS を取ってきています。約 560MB です。2 枚目からは、取ってあるものを使います。", 1800],
+  expand: ["Mac の中で展開しています。", 1000],
+  burn: ["ここから終わるまで、触らなくて大丈夫です。本物は、全部で 5 分くらいが目安です（まだ測っていません）。", 2000],
+  check: ["書いたものを読み直して、比べています。急ぐときは、s を押すと飛ばせます。", 1400],
+  settings: ["答えた内容を、microSD に書いています。", 900],
 };
 
 let run = 0, waiting = null;
@@ -29,7 +40,9 @@ function paint(text, tag) {
   $("out").scrollTop = $("out").scrollHeight;
 }
 
-function choices(hint, picks, enter) {
+// go は、緑のボタンで打つ答えとその名前。なければ Enter だけを打つ
+let typed = "";
+function choices(hint, picks, enter, go) {
   $("hint").textContent = u(hint);
   $("picks").replaceChildren(...picks.map(([value, label]) => Object.assign(document.createElement("button"), {
     type: "button", textContent: u(label), onclick: typeof value === "function" ? value : () => reply(value),
@@ -37,7 +50,8 @@ function choices(hint, picks, enter) {
   $("picks").scrollLeft = 0;
   $("picks").hidden = !picks.length;
   $("form").hidden = enter === undefined;
-  $("go").textContent = `Enter → ${u(enter || "")}`;
+  typed = go ? go[0] : "";
+  $("go").textContent = go ? u(go[1]) : enter ? `Enter → ${u(enter)}` : "Enter";
 }
 
 function reply(text) {
@@ -53,9 +67,9 @@ const later = ms => new Promise(done => setTimeout(done, ms));
 
 // デスクトップに出ている microSD
 const CARD = `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 3h20l8 9v30a3 3 0 0 1-3 3H10a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z" fill="#22242b" stroke="#fff" stroke-width="1.5"/><path d="M13 7v7m5-7v7m5-7v7m5-7v7" stroke="#e8c15a" stroke-width="2.5"/><rect x="11" y="21" width="23" height="17" rx="2" fill="#b5123e"/></svg>`;
-function insert() {
+function insert(name) {
   const card = Object.assign(document.createElement("p"), { className: "card", innerHTML: CARD });
-  card.append("bootfs");
+  card.append(name);
   $("cards").replaceChildren(card);
 }
 async function eject() {
@@ -64,33 +78,22 @@ async function eject() {
   $("cards").replaceChildren();
 }
 
-function home(on, imaging = false) {
+function home(on) {
   $("desk").classList.toggle("home", on);
-  $("desk").classList.toggle("imaging", imaging);
   $("terminal").classList.toggle("on", !on);
-  $("imager").classList.toggle("on", imaging);
-  $("terminal").disabled = $("imager").disabled = !on || imaging;
+  $("terminal").disabled = !on;
 }
 
-// Raspberry Pi Imager が書き終わった所から始める
+// 空の microSD を Mac に挿したところから始める
 function ready() {
   run++;
   waiting = null;
   $("out").replaceChildren();
   $("text").value = "";
   $("plug").hidden = true;
-  home(true, true);
-  $("cards").replaceChildren();
-  choices("Raspberry Pi Imager で、microSD に OS を書き終わったところです。", []);
-}
-
-// 書き終わった microSD は、Imager が自動で取り出す。挿し直してから、ターミナルをクリックするのを待つ
-async function finish() {
-  const me = run;
   home(true);
-  choices("microSD は自動で取り出されます。一度抜いて挿し直すと、bootfs という名前で出ます。", []);
-  await later(900);
-  if (me === run) insert();
+  insert("NO NAME");
+  choices("空の microSD を、Mac に挿したところです。", []);
 }
 
 async function start() {
@@ -102,16 +105,35 @@ async function start() {
     print: text => paint(text + "\n"),
     ask: (question, kind) => {
       paint(question);
-      choices(...KINDS[kind], question.match(/\[([^\]]*)\]: $/)[1]);
+      const [hint, picks, go] = KINDS[kind];
+      choices(hint, picks, question.match(/\[([^\]]*)\]: $/)?.[1] || "", go);
+      // Mac のパスワードは、本物を打ってしまわないように、打つ欄を出さない
+      $("text").hidden = kind === "mac";
       return new Promise(done => waiting = done);
     },
-    write: async () => {
-      choices("microSD に書いています。", []);
-      await later(1200);
-      if (me !== run) await new Promise(() => {}); // 最初からやり直したら、ここで終わり
+    doing: async (kind, line) => {
+      const [hint, time] = DOING[kind];
+      choices(hint, []);
+      if (kind === "burn") eject();
+      const shown = document.createElement("span"), from = performance.now();
+      if (line) $("out").insertBefore(shown, $("out").querySelector(".cur"));
+      for (let at = 0; at < 100;) {
+        await later(80);
+        if (me !== run) await new Promise(() => {}); // 最初からやり直したら、ここで終わり
+        at = Math.min(100, Math.floor((performance.now() - from) / time * 100));
+        if (line) shown.textContent = line(at);
+        $("out").scrollTop = $("out").scrollHeight;
+      }
+      if (line) paint("\n");
+      if (kind === "check") insert("bootfs");
     },
     sofar: now => answers = now,
   }, { lang: mine, country: COUNTRIES.includes(region) ? region : "US" });
+  if (!result) {
+    paint("$ ");
+    choices("Enter だけなら、何も消さずに終わります。", [[ready, "最初からやり直す"]]);
+    return;
+  }
   answers = result;
   paint("$ ");
   // URL を入れたときは、make-sd.sh が取り出す。自分のページなら bootfs は残り、挿すときに取り出す
@@ -122,10 +144,8 @@ async function start() {
   $("plug").hidden = false;
 }
 
-$("form").addEventListener("submit", e => { e.preventDefault(); reply($("text").value); });
-$("finish").addEventListener("click", finish);
+$("form").addEventListener("submit", e => { e.preventDefault(); reply($("text").value || typed); });
 $("terminal").addEventListener("click", start);
-$("imager").addEventListener("click", () => $("hint").textContent = u("Raspberry Pi Imager は、microSD に OS を書くアプリです。ここでは、もう書いてあります。"));
 
 // 上の 3 つの段階。#start は電源を入れるところから、#tv はできあがったところから。
 // アドレスには残さない。残すと、次に開いたときや読み込み直したときに、途中から始まってしまう

@@ -3,12 +3,13 @@
 # microSD を、ラズパイに挿して電源を入れるだけでキオスクになるようにする (Mac で実行する)
 # Prepares a microSD that turns a Raspberry Pi into a kiosk (run on a Mac)
 #
-#   1. Raspberry Pi Imager で「Raspberry Pi OS Lite (64-bit)」を microSD に書く
-#   2. microSD を Mac に挿したまま、これを実行する
+#   microSD を Mac に挿して、これを実行する
 #
 #      curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/make-sd.sh | bash
 #
-# microSD に書くのは、答えた内容と、ラズパイの最初の起動で最新の setup.sh を取ってきて実行する
+# OS が入っていない microSD には、最新の Raspberry Pi OS Lite (64-bit) を先に書く。
+# Raspberry Pi Imager で書いてあれば、それを使う。
+# そこに足すのは、答えた内容と、ラズパイの最初の起動で最新の setup.sh を取ってきて実行する
 # 指示だけ。何を入れてどう設定するかは、すべて setup.sh にある。
 # macOS に入っている古い bash (3.2) でも動くように書く。
 #
@@ -18,11 +19,16 @@
 set -eu
 umask 077
 
+OS_LIST=https://downloads.raspberrypi.com/os_list_imagingutility_v4.json # Raspberry Pi Imager と同じ一覧
+OS_NAME="Raspberry Pi OS Lite (64-bit)"
+CACHE=$HOME/Library/Caches/raspi-kiosk # 取ってきた OS を、次の 1 枚のために残す場所
+TESTED=trixie # 動くことを確かめてある OS の世代 (Debian の名前)
 SAVED=${XDG_CONFIG_HOME:-$HOME/.config}/raspi-kiosk/settings
 MARK="# raspi-kiosk make-sd.sh"
 LANGS=(ja en ko zh-Hans zh-Hant)
 NAMES=(日本語 English 한국어 简体中文 繁體中文)
 L=1 # いまの言語。LANGS の何番目か
+tmp="" awake=""
 
 # m 日本語 英語 韓国語 簡体字 繁体字: いまの言語の文を出す
 m() { shift "$L"; printf '%s\n' "$1"; }
@@ -54,23 +60,23 @@ quote() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
 
 main() {
   URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY="" SSH=y PAGES=""
-  local card size pages=0 max="" new="" custom="" key="" pub tmp zone
+  local card="" disk="" about="" age="" url="" bytes="" sum="" size pages=0 max="" new="" custom="" key="" pub zone
 
   tmp=$(mktemp -d)
-  # shellcheck disable=SC2064
-  trap "rm -rf '$tmp'" EXIT
+  trap 'rm -rf "$tmp"; [ -z "$awake" ] || kill $awake 2>/dev/null' EXIT
 
   choose_language
-  card=$(find_card)
-  size=$(card_size "$card")
+  find_card # card (OS が入っている microSD の場所) か、disk (これから OS を書くもの) を決める
+  [ -z "$disk" ] || choose_os
+  size=$(card_size "${disk:-$card}")
   # まだ一度も起動していないか。起動した後では、Linux がもうカードの全体に広がっている
-  if grep -qE ' resize( |$)' "$card/cmdline.txt" || [ -f "$card/kiosk-setup/settings" ]; then new=1; fi
+  if [ -n "$disk" ] || unused; then new=1; fi
   # 専用の領域の大きさの上限。Linux は、導入した後の更新の余裕も見て 8GB は要る。空なら分けられない
   if [ -n "$new" ] && [ "${size:-0}" -ge 14 ]; then max=$((size - 8)); fi
   echo
-  echo "microSD: $card${size:+ (${size}GB)}"
+  echo "microSD: ${card:-$disk}${size:+ (${size}GB)}"
   # Imager の設定画面で決めたものがあれば、それを使う
-  if grep -qE '^(users|user):' "$card/user-data" && ! grep -qF "$MARK" "$card/user-data"; then
+  if [ -z "$disk" ] && grep -qE '^(users|user):' "$card/user-data" && ! grep -qF "$MARK" "$card/user-data"; then
     custom=1
     m "ユーザー、Wi-Fi、SSH は、Raspberry Pi Imager で決めた設定を使います。" \
       "The user, Wi-Fi and SSH settings from Raspberry Pi Imager will be used." \
@@ -89,6 +95,7 @@ main() {
   check
   # Imager で決めた Wi-Fi などは聞いていないので、前回の答えがなければ残さない
   if [ -z "$custom" ] || [ -f "$SAVED" ]; then save; fi
+  [ -z "$disk" ] || write_os
 
   if [ -z "$custom" ]; then
     [ "$SSH" = n ] || find_key
@@ -178,40 +185,339 @@ main() {
       "登录所需的命令会在安装时显示在电视上。" "登入所需的指令會在安裝時顯示在電視上。"
 }
 
+unused() { grep -qE ' resize( |$)' "$card/cmdline.txt" || [ -f "$card/kiosk-setup/settings" ]; }
+
 find_card() {
-  local dir found="" waited=""
+  local dir found last="" waited=""
   while :; do
     for dir in ${KIOSK_CARD:+"$KIOSK_CARD"} /Volumes/bootfs* "/media/${USER:-}"/bootfs* "/run/media/${USER:-}"/bootfs*; do
       [ -f "$dir/cmdline.txt" ] || continue
-      [ -z "$found" ] ||
-        die "$(m "microSD が 2 枚見つかりました。1 枚だけ挿してください" "Found two microSD cards. Insert only one" "microSD가 2장 있습니다. 1장만 넣으세요" \
-          "找到两张 microSD，请只插入一张" "找到兩張 microSD，請只插入一張")"
-      found=$dir
+      [ -z "$card" ] || too_many
+      card=$dir
     done
-    [ -z "$found" ] || break
-    if [ -z "$waited" ]; then
-      m "Raspberry Pi OS を書いた microSD を挿してください (挿してあるなら、一度抜いて挿し直す)..." \
-        "Insert the microSD with Raspberry Pi OS (if it is already in, take it out and insert it again)..." \
-        "Raspberry Pi OS를 쓴 microSD를 넣으세요 (이미 넣었다면 뺐다가 다시 넣으세요)..." \
-        "请插入已写入 Raspberry Pi OS 的 microSD（如果已插入，请拔出后重新插入）..." \
-        "請插入已寫入 Raspberry Pi OS 的 microSD（如果已插入，請拔出後重新插入）..." >&2
+    [ -z "$card" ] || break
+    # 挿した直後は bootfs がまだ出ないので、続けて 2 回見えてから、OS が入っていないと決める
+    found=$(removable_disks)
+    case "$found" in *" "*) too_many ;; esac
+    # bootfs があるのに開いていないものは、出てくるか、挿し直すのを待つ
+    [ -z "$found" ] || ! diskutil info "${found}s1" 2>/dev/null | grep -qE '^ *Volume Name: +bootfs' || found=""
+    if [ -n "$found" ] && [ "$found" = "$last" ]; then
+      m "この microSD には Raspberry Pi OS が入っていません。" "This microSD has no Raspberry Pi OS." "이 microSD에는 Raspberry Pi OS가 없습니다." \
+        "此 microSD 中没有 Raspberry Pi OS。" "此 microSD 中沒有 Raspberry Pi OS。"
+      may_erase "$found" || stopped
+      return
+    fi
+    last=$found
+    if [ -z "$waited$found" ]; then
+      m "microSD を挿してください (挿してあるなら、一度抜いて挿し直す)..." \
+        "Insert the microSD (if it is already in, take it out and insert it again)..." \
+        "microSD를 넣으세요 (이미 넣었다면 뺐다가 다시 넣으세요)..." \
+        "请插入 microSD（如果已插入，请拔出后重新插入）..." \
+        "請插入 microSD（如果已插入，請拔出後重新插入）..."
       waited=1
     fi
     sleep 2
   done
-  [[ -f $found/user-data && -f $found/meta-data ]] ||
-    die "$(m "この microSD は対応していません。Imager で「Raspberry Pi OS Lite (64-bit)」の新しいものを書いてください" \
-      "This microSD is not supported. Write the latest Raspberry Pi OS Lite (64-bit) with Imager" \
-      "지원하지 않는 microSD입니다. Imager로 최신 Raspberry Pi OS Lite (64-bit)를 쓰세요" \
-      "不支持此 microSD。请用 Imager 写入最新的 Raspberry Pi OS Lite (64-bit)" \
-      "不支援此 microSD。請用 Imager 寫入最新的 Raspberry Pi OS Lite (64-bit)")"
-  [ -f "$found/kernel8.img" ] ||
-    die "$(m "この microSD は 64-bit の Raspberry Pi OS ではありません" "This microSD does not have the 64-bit Raspberry Pi OS" "이 microSD는 64-bit Raspberry Pi OS가 아닙니다" \
-      "此 microSD 不是 64-bit 的 Raspberry Pi OS" "此 microSD 不是 64-bit 的 Raspberry Pi OS")"
-  [ -w "$found" ] ||
+  if [[ -f $card/user-data && -f $card/meta-data && -f $card/kernel8.img ]]; then
+    unused || used_card
+    [ -z "$disk" ] || return 0
+  else
+    m "この microSD の OS には対応していません。「${OS_NAME}」の新しいものが要ります。" \
+      "The OS on this microSD is not supported. It needs the latest $OS_NAME." \
+      "이 microSD의 OS는 지원하지 않습니다. 최신 ${OS_NAME}가 필요합니다." \
+      "不支持此 microSD 中的系统。需要最新的 ${OS_NAME}。" \
+      "不支援此 microSD 中的系統。需要最新的 ${OS_NAME}。"
+    found=$(removable_disks "$card")
+    if [ -n "$found" ] && may_erase "$found"; then return; fi
+    die "$(m "この microSD は使えません" "This microSD cannot be used" "이 microSD는 사용할 수 없습니다" "无法使用此 microSD" "無法使用此 microSD")"
+  fi
+  [ -w "$card" ] ||
     die "$(m "microSD に書き込めません。書き込み禁止のつまみを確かめてください" "Cannot write to the microSD. Check the lock switch on the adapter" "microSD에 쓸 수 없습니다. 쓰기 금지 스위치를 확인하세요" \
       "无法写入 microSD。请检查写保护开关" "無法寫入 microSD。請檢查防寫開關")"
-  echo "$found"
+}
+
+# もう使われている microSD。別のことに使っているものかもしれないので、選ぶまで何もしない
+used_card() {
+  local typed first=2
+  m "この microSD は、もう使われています。" "This microSD has already been used." "이미 사용한 microSD입니다." "此 microSD 已经使用过。" "此 microSD 已經使用過。"
+  found=$(removable_disks "$card")
+  if [ -n "$found" ]; then
+    first=1
+    show_disk "$found"
+    echo "  1  $(m "全部消して、OS から作り直す" "Erase everything and start over with the OS" "모두 지우고 OS부터 다시 만들기" "全部清除，从系统开始重新制作" "全部清除，從系統開始重新製作")"
+  fi
+  echo "  2  $(m "いまの OS のまま、キオスクの設定だけを書く" "Keep the OS and write only the kiosk settings" "지금의 OS에 키오스크 설정만 쓰기" "保留现有系统，只写入信息亭设置" "保留現有系統，只寫入資訊站設定")"
+  echo "  3  $(m "やめる" "Stop" "중지" "停止" "停止")"
+  while :; do
+    ask typed "$first-3" 3
+    [[ ! $typed =~ ^[$first-3]$ ]] || break
+  done
+  case "$typed" in
+    1) disk=$found card="" ;;
+    3) stopped ;;
+  esac
+}
+
+# 消すディスクを見せる。about は、書く直前にもう一度比べる
+show_disk() {
+  about=$(describe "$1")
+  echo
+  echo "  $about"
+  m "USB メモリも候補に出ます。名前と大きさが、使う microSD のものか確かめてください。" \
+    "USB sticks are offered too. Check that the name and size are those of your microSD." \
+    "USB 메모리도 후보에 나옵니다. 이름과 크기가 사용할 microSD의 것인지 확인하세요." \
+    "U 盘也会出现在候选中。请确认名称和大小是要使用的 microSD。" \
+    "隨身碟也會出現在候選中。請確認名稱和大小是要使用的 microSD。"
+}
+
+stopped() {
+  die "$(m "やめました。何も消していません" "Stopped. Nothing was erased" "중지했습니다. 아무것도 지우지 않았습니다" "已停止，没有删除任何内容" "已停止，沒有刪除任何內容")"
+}
+
+too_many() {
+  die "$(m "microSD や USB メモリが 2 つ以上あります。使う microSD だけを挿してください" "Found more than one microSD or USB stick. Insert only the microSD to use" "microSD나 USB 메모리가 2개 이상 있습니다. 사용할 microSD만 넣으세요" \
+    "找到多张 microSD 或 U 盘。请只插入要使用的 microSD" "找到多張 microSD 或隨身碟。請只插入要使用的 microSD")"
+}
+
+# OS を書いてよいディスク (disk4 など)。消してはいけないものを選ばないように、抜き差しできるカードだけにする。
+# Mac の中のディスク、外付けの HDD や SSD、ディスクイメージ、書き込み禁止のものは出さない。
+# 場所を渡すと、そのディスクだけを調べる。OS を書けるのは Mac だけなので、ほかでは何も出さない
+removable_disks() {
+  local one info all ok="" size
+  [ "$(uname)" = Darwin ] || return 0
+  if [ -n "${1:-}" ]; then
+    all=$(diskutil info "$1" 2>/dev/null | sed -n 's/^ *Part of Whole: *//p')
+  else
+    all=$(diskutil list | sed -n 's#^/dev/\(disk[0-9]*\) .*#\1#p')
+  fi
+  for one in $all; do
+    info=$(diskutil info "$one" 2>/dev/null) || continue
+    printf '%s\n' "$info" | grep -qE '^ *Removable Media: +Removable' || continue
+    ! printf '%s\n' "$info" | grep -qE '^ *(Virtual: +Yes|Protocol: +Disk Image|Media Read-Only: +Yes|Internal: +Fixed)' || continue
+    size=$(card_size "$one")
+    # カードの入っていない読み取り機や、OS と更新が入らない小さいものは外す
+    [ "${size:-0}" -ge 7 ] || continue
+    ok="$ok${ok:+ }$one"
+  done
+  printf '%s' "$ok"
+}
+
+# 確認で見せる、ディスクの説明。書く直前に、差し替えられていないかを確かめるのにも使う
+describe() {
+  printf '%s' "$1: $(diskutil info "$1" | sed -n 's/^ *Device \/ Media Name: *//p'), $(card_size "$1")GB"
+  mount | sed -n "s#^/dev/$1s*[0-9]* on \(.*\) (.*#, \1#p" | tr -d '\n'
+  echo
+}
+
+may_erase() {
+  show_disk "$1"
+  yes "$(m "中身を全部消して、$OS_NAME を書きますか?" "Erase everything on it and write $OS_NAME?" "내용을 모두 지우고 ${OS_NAME}를 쓸까요?" \
+    "清除全部内容并写入 $OS_NAME 吗？" "清除全部內容並寫入 $OS_NAME 嗎？")" n || return 1
+  disk=$1 card=""
+}
+
+# 書く OS を決める (age、url、bytes、sum)。確かめてある世代の最新のものしかなければ、何も聞かない。
+# 新しい世代が出たときと、前に取ってきたものより新しい版が出たときは、どれにするかを聞く
+choose_os() {
+  local latest="" tested="" saved="" all one n=0 typed new old
+  if curl -fsSL "$OS_LIST" -o "$tmp/list"; then
+    latest=$(list_os | sed -n 's/^latest //p' | head -n 1)
+    tested=$(list_os | sed 's/^[a-z]* //' | grep "^$TESTED " | head -n 1) || true
+  fi
+  # 前に取ってきて、Mac に残してあるもの
+  saved=$(for one in "$CACHE"/*.info; do
+    [ ! -f "${one%.info}" ] || cat "$one"
+  done)
+  # 選べるもの。同じものは 1 つにする。先頭が Enter だけのとき
+  all=$(printf '%s\n' "$tested" "$(grep "^$TESTED " <<<"$saved")" "$latest" "$saved" | awk 'NF == 4 && !seen[$2]++')
+  [ -n "$all" ] || no_download
+
+  if [ "$all" != "$tested" ]; then
+    echo
+    new=$(capital "${latest%% *}") old=$(capital "$TESTED")
+    if [ -z "$latest" ]; then
+      m "公式の一覧を取ってこられませんでした。前に取ってきた OS なら書けます。" "Could not get the official list. You can still write the OS you downloaded before." "공식 목록을 가져오지 못했습니다. 전에 다운로드한 OS는 쓸 수 있습니다." \
+        "无法获取官方列表。仍可写入以前下载的系统。" "無法取得官方清單。仍可寫入以前下載的系統。"
+    elif [ "${latest%% *}" != "$TESTED" ]; then
+      m "Raspberry Pi OS が、新しい世代の $new になっています。動くことを確かめてあるのは $old です。$new では、うまく動かないかもしれません。" \
+        "Raspberry Pi OS has moved to a new generation, $new. This kiosk was tested with $old and may not work well with $new." \
+        "Raspberry Pi OS가 새 세대인 ${new}로 바뀌었습니다. 동작을 확인한 것은 ${old}입니다. ${new}에서는 제대로 동작하지 않을 수 있습니다." \
+        "Raspberry Pi OS 已更新到新一代 ${new}。已确认可用的是 ${old}。在 $new 上可能无法正常工作。" \
+        "Raspberry Pi OS 已更新到新一代 ${new}。已確認可用的是 ${old}。在 $new 上可能無法正常運作。"
+    else
+      m "新しい版の OS が出ています。" "A newer version of the OS is available." "새 버전의 OS가 나왔습니다." "有新版本的系统。" "有新版本的系統。"
+    fi
+    while read -r one; do
+      n=$((n + 1))
+      echo "  $n  $(os_label "$one")"
+    done <<<"$all"
+    # 確かめてある世代のものがなければ、Enter だけでは書かない
+    typed=1
+    if [ "${all%% *}" != "$TESTED" ]; then
+      typed=-
+      echo "  -  $(m "やめる" "Stop" "중지" "停止" "停止")"
+    fi
+    old=$typed
+    while :; do
+      ask typed "$(m "書く OS" "OS to write" "쓸 OS" "要写入的系统" "要寫入的系統")" "$old"
+      [ "$typed" != - ] || stopped
+      if [[ $typed =~ ^[1-9]$ ]] && [ "$typed" -le "$n" ]; then break; fi
+    done
+    all=$(sed -n "${typed}p" <<<"$all")
+  fi
+  read -r age url bytes sum <<<"$all"
+}
+
+# 選ぶときに見せる名前。Trixie 2026-12-24 のような形
+os_label() {
+  local name=${1#* }
+  name=${name%% *} name=${name##*/}
+  printf '%s %s' "$(capital "${1%% *}")" "${name:0:10}"
+  ! grep -qxF "$1" <<<"$saved" || printf ' (%s)' "$(m "取ってきてあるもの" "already downloaded" "이미 다운로드함" "已下载" "已下載")"
+  echo
+}
+
+# 一覧の中の 64-bit の Lite を、「latest か other、世代、url、展開後の大きさ、SHA-256」の形で出す
+list_os() {
+  awk -v name="$OS_NAME" -F '"' '
+    $2 == "name" { split("", v); kind = $4 == name ? "latest" : "other" }
+    $2 ~ /^(url|extract_size|extract_sha256)$/ { v[$2] = $3 $4; gsub(/[^A-Za-z0-9:\/._-]/, "", v[$2]); sub(/^:/, "", v[$2]) }
+    /^ *}/ && v["extract_size"] ~ /^[1-9][0-9]*$/ && v["extract_sha256"] ~ /^[0-9a-f]+$/ &&
+      v["url"] ~ /^https:\/\/downloads\.raspberrypi\.com\/.*-raspios-[a-z]+-arm64-lite\.img\.xz$/ {
+      age = v["url"]; sub(/.*-raspios-/, "", age); sub(/-.*/, "", age)
+      print kind, age, v["url"], v["extract_size"], v["extract_sha256"]
+      split("", v)
+    }' "$tmp/list"
+}
+
+capital() { printf '%s%s' "$(printf '%s' "${1:0:1}" | tr '[:lower:]' '[:upper:]')" "${1:1}"; }
+
+# 最新の OS を取ってきて、disk に書く。終わったら card に bootfs の場所を入れる
+write_os() {
+  local file=$CACHE/${url##*/} mb i
+  echo
+  m "OS を書くために、この Mac のパスワードを入れてください。打った文字は表示されません。" \
+    "Type the password of this Mac to write the OS. The characters are not shown." \
+    "OS를 쓰기 위해 이 Mac의 암호를 입력하세요. 입력한 글자는 표시되지 않습니다." \
+    "写入系统需要这台 Mac 的密码。输入的字符不会显示。" \
+    "寫入系統需要這台 Mac 的密碼。輸入的字元不會顯示。"
+  sudo -v || die "$(m "この Mac の管理者のパスワードが要ります" "The administrator password of this Mac is required" "이 Mac의 관리자 암호가 필요합니다" "需要这台 Mac 的管理员密码" "需要這台 Mac 的管理者密碼")"
+  # 書き終わるまで、パスワードを聞き直さず、Mac も眠らせない
+  while sleep 50; do sudo -n -v; done >/dev/null 2>&1 &
+  awake=$!
+  caffeinate -i -w $$ >/dev/null 2>&1 &
+
+  # 前に取ってきたものがあれば、それを使う。古い版は、新しい版を取り終わってから、同じ世代のものだけ消す
+  mkdir -p "$CACHE"
+  if [ ! -f "$file" ]; then
+    m "OS を取ってきています..." "Downloading the OS..." "OS를 다운로드하는 중..." "正在下载系统..." "正在下載系統..."
+    curl -fL -C - --progress-bar -o "$file.part" "$url" || no_download
+    mv "$file.part" "$file"
+    echo "$age $url $bytes $sum" >"$file.info"
+    for i in "$CACHE"/*"-raspios-$age-"*; do
+      case "$i" in "$file" | "$file.info") ;; *) rm -f "$i" ;; esac
+    done
+    mb=$(($(wc -c <"$file") / 1000000))
+    m "取ってきた OS (${mb}MB) は、2 枚目で使えるように ~/Library/Caches/raspi-kiosk に残します。消してもかまいません。" \
+      "The downloaded OS (${mb}MB) stays in ~/Library/Caches/raspi-kiosk for your next card. You can delete it." \
+      "다운로드한 OS(${mb}MB)는 다음 카드에 쓸 수 있도록 ~/Library/Caches/raspi-kiosk에 남겨 둡니다. 삭제해도 됩니다." \
+      "下载的系统（${mb}MB）会保留在 ~/Library/Caches/raspi-kiosk 中，供下一张卡使用。可以删除。" \
+      "下載的系統（${mb}MB）會保留在 ~/Library/Caches/raspi-kiosk 中，供下一張卡使用。可以刪除。"
+  fi
+
+  m "OS を展開しています..." "Unpacking the OS..." "OS 압축을 푸는 중..." "正在解压系统..." "正在解壓縮系統..."
+  if ! expand "$file" "$bytes" 2>"$tmp/error" || [ "$(shasum -a 256 "$tmp/os.img" | cut -d ' ' -f 1)" != "$sum" ]; then
+    cat "$tmp/error" >&2
+    rm -f "$file" "$file.info"
+    die "$(m "OS を展開できませんでした。Mac の空きが 4GB 以上あるか確かめて、もう一度実行してください" "Could not unpack the OS. Check that this Mac has at least 4GB free, and run this again" \
+      "OS 압축을 풀지 못했습니다. Mac에 4GB 이상의 여유 공간이 있는지 확인하고 다시 실행하세요" "无法解压系统。请确认这台 Mac 有 4GB 以上的可用空间，然后重新运行" "無法解壓縮系統。請確認這台 Mac 有 4GB 以上的可用空間，然後重新執行")"
+  fi
+
+  # 待っている間に差し替えられていたら、書かない
+  [ -n "$(removable_disks "$disk")" ] && [ "$(describe "$disk")" = "$about" ] ||
+    die "$(m "microSD が抜かれたか、別のものに変わりました。何も消していません" "The microSD was removed or replaced. Nothing was erased" "microSD가 빠졌거나 바뀌었습니다. 아무것도 지우지 않았습니다" \
+      "microSD 已被拔出或更换。没有删除任何内容" "microSD 已被拔出或更換。沒有刪除任何內容")"
+  diskutil unmountDisk "$disk" >/dev/null || not_written
+  burn "$(m "OS を書いています" "Writing the OS" "OS를 쓰는 중" "正在写入系统" "正在寫入系統")" \
+    "$(m "正しく書けたか確かめています (s で飛ばす)" "Checking what was written (s to skip)" "제대로 썼는지 확인하는 중 (s: 건너뛰기)" "正在检查写入的内容（按 s 跳过）" "正在檢查寫入的內容（按 s 跳過）")" \
+    "$(m "残りの確認を飛ばしました。" "Skipped the rest of the check." "나머지 확인을 건너뛰었습니다." "已跳过剩余的检查。" "已跳過剩餘的檢查。")" || not_written
+  rm -f "$tmp/os.img"
+
+  diskutil mountDisk "$disk" >/dev/null 2>&1 || true
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    card=$(diskutil info "${disk}s1" 2>/dev/null | sed -n 's/^ *Mount Point: *//p')
+    [ ! -f "$card/cmdline.txt" ] || return 0
+    sleep 2
+  done
+  die "$(m "OS は書けましたが、bootfs が出ません。microSD を挿し直して、もう一度実行してください" "The OS was written, but bootfs did not appear. Insert the microSD again and run this again" \
+    "OS는 썼지만 bootfs가 나타나지 않습니다. microSD를 다시 넣고 다시 실행하세요" "系统已写入，但没有出现 bootfs。请重新插入 microSD 并再次运行" "系統已寫入，但沒有出現 bootfs。請重新插入 microSD 並再次執行")"
+}
+
+no_download() {
+  die "$(m "OS を取ってこられませんでした。ネットワークを確かめて、もう一度実行してください" "Could not download the OS. Check the network and run this again" "OS를 다운로드하지 못했습니다. 네트워크를 확인하고 다시 실행하세요" \
+    "无法下载系统。请检查网络，然后重新运行" "無法下載系統。請檢查網路，然後重新執行")"
+}
+
+not_written() {
+  die "$(m "microSD に書けませんでした。書き込み禁止のつまみと、システム設定の「プライバシーとセキュリティ」でターミナルに「フルディスクアクセス」があるかを確かめてください。それでもだめなら、別の microSD で試してください" \
+    "Could not write to the microSD. Check the lock switch, and that Terminal has Full Disk Access in System Settings > Privacy & Security. If it still fails, try another microSD" \
+    "microSD에 쓰지 못했습니다. 쓰기 금지 스위치와, 시스템 설정의 '개인정보 보호 및 보안'에서 터미널에 '전체 디스크 접근 권한'이 있는지 확인하세요. 그래도 안 되면 다른 microSD로 시도하세요" \
+    "无法写入 microSD。请检查写保护开关，并确认系统设置的「隐私与安全性」中终端拥有「完全磁盘访问权限」。如果仍然失败，请换一张 microSD" \
+    "無法寫入 microSD。請檢查防寫開關，並確認系統設定的「隱私權與安全性」中終端機擁有「完全取用磁碟」權限。如果仍然失敗，請換一張 microSD")"
+}
+
+# expand 圧縮したもの 展開後の大きさ: $tmp/os.img に展開する。
+# macOS には xz の命令がないが、tar は xz の入った tar を読める。そこで、中身の大きさを書いた tar の見出しを
+# 前につなぎ、OS を 1 つのファイルとして入れた tar に見せる
+expand() {
+  (
+    set -o pipefail
+    cd "$tmp"
+    mkfile -n "$2" os.img
+    { COPYFILE_DISABLE=1 tar --format ustar --uid 0 --gid 0 -cf - os.img 2>/dev/null || true; } | head -c 512 >first
+    rm -f os.img
+    COPYFILE_DISABLE=1 tar --format raw -cJf first.xz first
+    cat first.xz "$1" | tar -xOf - >os.img
+  )
+}
+
+# $tmp/os.img を disk に書いて、読み直して比べる。先頭 (区画の表) は、残りが正しく書けてから最後に書く。
+# 途中で macOS が中を見に来ないように、終わるまで開いたままにする。
+# 確認は s で飛ばせる。飛ばしても、先頭は必ず書いて確かめる
+burn() {
+  sudo -n bash -c '
+    set -eu -o pipefail
+    from=$1 to=$2 all=$3 block=4194304 step=32
+    copy() { dd if="$from" of="$to" bs=$block skip="$1" seek="$1" count="$2" conv=notrunc 2>/dev/null; }
+    # 読めなければ短くなり、比べたときに分かる
+    part() { { dd if="$1" bs=$block skip="$2" count="$3" 2>/dev/null || true; } | head -c "$4"; }
+    show() { printf "\r%s... %d%%" "$1" $(($2 * 100 / count)); }
+    count=$(((all + block - 1) / block))
+    exec 3<>"$to"
+    dd if=/dev/zero of="$to" bs=$block count=1 conv=notrunc 2>/dev/null
+    for ((at = 1; at < count; at += step)); do
+      show "$4" "$at"
+      copy "$at" "$step"
+    done
+    show "$4" "$count"; echo
+    # 待たずにキーを見る。それまでに押されていたものは捨てる
+    key() { dd bs="$1" count=1 2>/dev/null </dev/tty || true; }
+    tty=$(stty -g </dev/tty)
+    trap "stty $tty </dev/tty" EXIT
+    stty -icanon -echo min 0 time 0 </dev/tty
+    key 1000 >/dev/null
+    skip=""
+    for ((at = 1; at < count; at += step)); do
+      show "$5" "$at"
+      case "$(key 100)" in *[sS]*) skip=1; break ;; esac
+      left=$((all - at * block)) most=$((step * block))
+      [ "$left" -lt "$most" ] || left=$most
+      part "$to" "$at" "$step" "$left" | cmp -s - <(part "$from" "$at" "$step" "$left")
+    done
+    copy 0 1
+    part "$to" 0 1 "$block" | cmp -s - <(part "$from" 0 1 "$block")
+    if [ -n "$skip" ]; then printf "\n%s\n" "$6"; else show "$5" "$count"; echo; fi
+  ' burn "$tmp/os.img" "/dev/r$disk" "$bytes" "$1" "$2" "$3" </dev/null
 }
 
 # カードの大きさ (GB)。分からなければ何も出さない
