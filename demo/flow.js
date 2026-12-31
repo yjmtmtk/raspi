@@ -111,16 +111,20 @@ async function makeSd(io, mac) {
   say("OS を展開しています...");
   await io.doing("expand");
   await io.doing("burn", at => `${m("OS を書いています")}... ${at}%`);
-  await io.doing("check", at => `${m("正しく書けたか確かめています (s で飛ばす)")}... ${at}%`);
+  const skipped = await io.doing("check", at => `${m("正しく書けたか確かめています (s で飛ばす)")}... ${at}%`);
+  if (skipped) say("残りの確認を飛ばしました。");
 
   print();
   say("microSD に書いています...");
   await io.doing("settings");
   if (!s.url) {
-    say("書き終わりました。microSD の public_html に index.html などのページを置いてください。何も置かなければ、使い方のページが出ます。");
-    say("置いたら、取り出してから抜いてください。ページは、導入した後でも置き換えられます。");
-    if (s.pages) say("入りきらない大きいファイルは、導入が終わってから、PUBLIC_HTML というドライブに置いてください。");
-  } else say("取り出しました。microSD を抜いて大丈夫です。");
+    const place = s.pages ? "PUBLIC_HTML" : m("bootfs の public_html");
+    say("書き終わりました。${place} に、ページや動画などのファイルを入れてください。", { "${place}": place });
+    say("最初に開くのは index.html です。なければ、使い方のページが出ます。");
+    await ask("files", m("終わったら Enter を押してください。microSD を取り出します"), "");
+  }
+  await io.doing("eject");
+  say("取り出しました。microSD を抜いて大丈夫です。");
   print();
   say("ラズパイに挿して、テレビにつないで、電源を入れてください。");
   say("初回は 10 分ほどで、ひとりでにキオスクになります。進み具合はテレビに出ます。");

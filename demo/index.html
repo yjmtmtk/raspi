@@ -48,6 +48,7 @@ button{cursor:pointer;padding:6px 14px;background:var(--deep)}
 @keyframes lit{0%{fill:#3a3c44}55%,100%{fill:#c4e86b}}
 @media(max-width:899px){#dock:has(~#plug:not([hidden])){display:none!important}}
 @media(max-width:699px){
+#out input{font-size:16px}
 .desk{grid-template:"cards" auto "win" minmax(0,1fr) "dock" auto/minmax(0,1fr);padding:8px;gap:6px}
 .win:has(~#plug:not([hidden])){min-height:120px}
 #cards{flex-direction:row;justify-content:flex-end;min-height:30px;gap:16px}
@@ -62,6 +63,8 @@ button{cursor:pointer;padding:6px 14px;background:var(--deep)}
 .bar i{width:11px;height:11px;border-radius:50%;background:#ff5f57}.bar i+i{background:#febc2e}.bar i+i+i{background:#28c840;margin-right:auto}
 #out{flex:1;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:12px 14px 18px;white-space:pre-wrap;overflow-wrap:anywhere;font:400 14px/1.6 "M PLUS 1 Code",Menlo,"Noto Sans Mono CJK JP",monospace;color:#e9eaee}
 #out b{font-weight:600;color:var(--leaf)}
+#out input{font:inherit;font-weight:600;color:var(--leaf);background:none;border:0;border-radius:0;outline:0;padding:0;min-height:0;height:1.6em;vertical-align:bottom;width:3px;max-width:100%}
+#out input:focus+.cur{display:none}
 #out .cur{display:inline-block;width:.6em;height:1.15em;background:#e9eaee;vertical-align:-.2em;animation:bl 1.1s steps(2) infinite}
 @keyframes bl{50%{opacity:0}}
 @media(prefers-reduced-motion:reduce){#out .cur{animation:none}}
@@ -69,10 +72,8 @@ button{cursor:pointer;padding:6px 14px;background:var(--deep)}
 #hint{margin:0;font-size:14px;min-height:21px}
 #picks{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:3px}
 #picks button{flex:none;font-size:15px}
-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin:0}
-input{background:#fff;color:#1b1b1f;padding:0 14px;font-size:16px;color-scheme:light}
-input::placeholder{color:#6b6470}
-.go{background:var(--leaf);color:#1c2500;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+form{margin:0}
+.go{width:100%;background:var(--leaf);color:#1c2500;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 [hidden]{display:none!important}
 nav{display:grid;grid-template-columns:repeat(3,auto);gap:4px;background:var(--deep);border-radius:12px;padding:4px}
 nav a{color:#fff;text-decoration:none;border-radius:9px;min-height:40px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:14px;line-height:1.15}
@@ -126,7 +127,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
   <div id="cards" aria-live="polite"></div>
   <section class="win" aria-label="ターミナル">
     <div class="bar"><i></i><i></i><i></i><span>ターミナル</span></div>
-    <pre id="out" aria-live="polite" tabindex="0"></pre>
+    <pre id="out" aria-live="polite" tabindex="0"><input id="text" form="form" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" aria-label="自分で打つ" hidden></pre>
   </section>
   <div id="dock" role="group" aria-label="Dock">
     <button type="button" id="terminal" class="next" aria-label="ターミナル"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="11" fill="#17181c" stroke="#8b8f9a" stroke-width="1.5"/><path d="m12 15 8 7-8 7M24 31h11" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tip" id="tip">ターミナルをクリックして</span></button>
@@ -137,7 +138,6 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
     <p id="hint"></p>
     <div id="picks"></div>
     <form id="form">
-      <input id="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" aria-label="自分で打つ" placeholder="自分で打つ">
       <button class="go" id="go">Enter</button>
     </form>
   </section>

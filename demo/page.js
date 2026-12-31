@@ -1,8 +1,12 @@
 {
 const $ = id => document.getElementById(id);
 
+const COMMAND = "curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/make-sd.sh | bash";
+const typing = $("text"); // カーソルの所にある、打つ欄
+
 // 質問ごとの説明と、押せる答え
 const KINDS = {
+  shell: ["この 1 行を、ターミナルに貼り付けて実行します。", [[COMMAND, COMMAND]], [COMMAND, "貼り付けて Enter"]],
   lang: ["テレビに出る言葉も、この言語になります。", NAMES.map((name, i) => [String(i + 1), name])],
   erase: ["名前と大きさを見て、消してよい microSD なら y で進みます。", [["", "Enter だけ → n やめる"]], ["y", "y 消して書く"]],
   url: ["テレビに出したいページです。自分で作ったページを置くなら、そのまま Enter。", [["https://example.com/", "https://example.com/"]]],
@@ -12,6 +16,7 @@ const KINDS = {
   password: ["見本なので、そのまま Enter で進めます。", [["sample-pass", "sample-pass"]]],
   country: ["Mac の設定から、自動で入ります。", []],
   ssh: ["あとから Mac で直せるようにするかどうかです。", [["n", "n 入れない"]]],
+  files: ["Finder で開いた所に、自分のファイルを入れるところです。見本では、何も入れずに進めます。", []],
   mac: ["本物では、ここで Mac のパスワードを打ちます。見本では何も打たずに進めます。", []],
 };
 
@@ -22,9 +27,10 @@ const DOING = {
   burn: ["ここから終わるまで、触らなくて大丈夫です。本物は、全部で 5 分くらいが目安です（まだ測っていません）。", 2000],
   check: ["書いたものを読み直して、比べています。急ぐときは、s を押すと飛ばせます。", 1400],
   settings: ["答えた内容を、microSD に書いています。", 900],
+  eject: ["microSD を取り出しています。", 500],
 };
 
-let run = 0, waiting = null;
+let run = 0, waiting = null, skip = false;
 let answers = null, used = ""; // いまの答えと、テレビに渡した答え
 
 // 見ている人のパソコンの言語と地域から始める
@@ -36,7 +42,7 @@ const usual = { ssid: "Sample-Home", pages: 16, lang: /^ko/.test(mine) ? "ko" : 
 function paint(text, tag) {
   const cur = $("out").querySelector(".cur") || Object.assign(document.createElement("span"), { className: "cur" });
   const node = tag ? Object.assign(document.createElement(tag), { textContent: text }) : document.createTextNode(text);
-  $("out").append(node, cur);
+  $("out").append(node, typing, cur);
   $("out").scrollTop = $("out").scrollHeight;
 }
 
@@ -59,7 +65,8 @@ function reply(text) {
   const done = waiting;
   waiting = null;
   paint(text + "\n", "b");
-  $("text").value = "";
+  typing.value = "";
+  typing.hidden = true;
   done(text);
 }
 
@@ -67,13 +74,15 @@ const later = ms => new Promise(done => setTimeout(done, ms));
 
 // デスクトップに出ている microSD
 const CARD = `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 3h20l8 9v30a3 3 0 0 1-3 3H10a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z" fill="#22242b" stroke="#fff" stroke-width="1.5"/><path d="M13 7v7m5-7v7m5-7v7m5-7v7" stroke="#e8c15a" stroke-width="2.5"/><rect x="11" y="21" width="23" height="17" rx="2" fill="#b5123e"/></svg>`;
-function insert(name) {
-  const card = Object.assign(document.createElement("p"), { className: "card", innerHTML: CARD });
-  card.append(name);
-  $("cards").replaceChildren(card);
+function insert(...names) {
+  $("cards").replaceChildren(...names.map(name => {
+    const card = Object.assign(document.createElement("p"), { className: "card", innerHTML: CARD });
+    card.append(name);
+    return card;
+  }));
 }
 async function eject() {
-  $("cards").firstChild?.classList.add("out");
+  for (const card of $("cards").children) card.classList.add("out");
   await later(350);
   $("cards").replaceChildren();
 }
@@ -89,7 +98,8 @@ function ready() {
   run++;
   waiting = null;
   $("out").replaceChildren();
-  $("text").value = "";
+  typing.value = "";
+  typing.hidden = true;
   $("plug").hidden = true;
   home(true);
   insert("NO NAME");
@@ -99,25 +109,33 @@ function ready() {
 async function start() {
   const me = ++run;
   home(false);
-  paint("$ ");
-  paint("curl -fsSL https://raw.githubusercontent.com/yjmtmtk/raspi-kiosk/main/make-sd.sh | bash\n", "b");
+  const ask = (question, kind) => {
+    paint(question);
+    const [hint, picks, go] = KINDS[kind];
+    choices(hint, picks, question.match(/\[([^\]]*)\]: $/)?.[1] || "", go);
+    // Mac のパスワードは、本物を打ってしまわないように、打つ欄を出さない
+    typing.hidden = kind === "mac";
+    typing.style.width = "";
+    // すぐに打てるようにする。スマホでは、キーボードが画面を隠すので、押すまで出さない
+    if (matchMedia("(pointer:fine)").matches) typing.focus({ preventScroll: true });
+    return new Promise(done => waiting = done);
+  };
+  for (;;) {
+    const command = (await ask("$ ", "shell")).trim();
+    if (command.includes("make-sd.sh")) break;
+    if (command) paint(`zsh: command not found: ${command.split(" ")[0]}\n`);
+  }
   const result = await makeSd({
     print: text => paint(text + "\n"),
-    ask: (question, kind) => {
-      paint(question);
-      const [hint, picks, go] = KINDS[kind];
-      choices(hint, picks, question.match(/\[([^\]]*)\]: $/)?.[1] || "", go);
-      // Mac のパスワードは、本物を打ってしまわないように、打つ欄を出さない
-      $("text").hidden = kind === "mac";
-      return new Promise(done => waiting = done);
-    },
+    ask,
     doing: async (kind, line) => {
       const [hint, time] = DOING[kind];
       choices(hint, []);
-      if (kind === "burn") eject();
+      if (kind === "burn" || kind === "eject") eject();
       const shown = document.createElement("span"), from = performance.now();
       if (line) $("out").insertBefore(shown, $("out").querySelector(".cur"));
-      for (let at = 0; at < 100;) {
+      skip = false;
+      for (let at = 0; at < 100 && !(kind === "check" && skip);) {
         await later(80);
         if (me !== run) await new Promise(() => {}); // 最初からやり直したら、ここで終わり
         at = Math.min(100, Math.floor((performance.now() - from) / time * 100));
@@ -125,7 +143,8 @@ async function start() {
         $("out").scrollTop = $("out").scrollHeight;
       }
       if (line) paint("\n");
-      if (kind === "check") insert("bootfs");
+      if (kind === "check") insert("bootfs", ...(answers.pages ? ["PUBLIC_HTML"] : []));
+      return skip;
     },
     sofar: now => answers = now,
   }, { lang: mine, country: COUNTRIES.includes(region) ? region : "US" });
@@ -136,16 +155,28 @@ async function start() {
   }
   answers = result;
   paint("$ ");
-  // URL を入れたときは、make-sd.sh が取り出す。自分のページなら bootfs は残り、挿すときに取り出す
-  if (result.url) await eject();
-  if (me !== run) return;
-  choices(result.url ? "microSD ができました。ラズパイに挿して、テレビで起動します。" : "microSD ができました。自分のページは、bootfs の public_html に置きます。いまは置かずに進めます。", [[ready, "最初からやり直す"]]);
-  $("plug").onclick = async () => { await eject(); if (me === run) go("#start"); };
+  choices("microSD ができました。ラズパイに挿して、テレビで起動します。", [[ready, "最初からやり直す"]]);
+  $("plug").onclick = () => go("#start");
   $("plug").hidden = false;
 }
 
-$("form").addEventListener("submit", e => { e.preventDefault(); reply($("text").value || typed); });
+$("form").addEventListener("submit", e => { e.preventDefault(); reply(typing.value || typed); });
 $("terminal").addEventListener("click", start);
+
+// ターミナルのどこを押しても、そのままキーを打ち始めても、カーソルの所に入る
+$("out").addEventListener("click", () => { if (!String(getSelection())) typing.focus(); });
+addEventListener("keydown", e => {
+  if ($("mac-view").hidden || document.activeElement === typing) return;
+  if (!waiting) { skip ||= e.key === "s"; return; }
+  if (e.key === "Enter") {
+    if (!e.target.closest?.("button,a")) { e.preventDefault(); reply(typed); }
+  } else if (e.key.length === 1 && e.key !== " " && (!e.ctrlKey && !e.metaKey && !e.altKey || e.key === "v")) typing.focus({ preventScroll: true });
+});
+typing.addEventListener("input", () => {
+  typing.style.width = "0";
+  typing.style.width = `calc(${typing.scrollWidth}px + 1ch)`;
+  $("out").scrollTop = $("out").scrollHeight;
+});
 
 // 上の 3 つの段階。#start は電源を入れるところから、#tv はできあがったところから。
 // アドレスには残さない。残すと、次に開いたときや読み込み直したときに、途中から始まってしまう
