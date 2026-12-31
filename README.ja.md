@@ -221,7 +221,7 @@ kiosk url -
 - `bootfs` に置くファイルの名前は半角の英数字にします。日本語の名前のファイルは開けません。`PUBLIC_HTML` では日本語も使えます
 - `bootfs` の `kiosk_url.txt` に URL を 1 行書いても、開くページを変えられます
 - ページは `http://localhost:8080/` で開きます。ラズパイの中だけで使うもので、ほかの機器からは見えません
-- 最初の導入から使うときは、`make-sd.sh` の URL の質問に `-` と答えます
+- 最初の導入から使うときは、`make-sd.sh` の URL の質問に `-` と答えます。書き終わると、入れる場所を開き、Enter を押すまで待ちます
 - SSH で差し替えるときは、`sudo` を付けて `/srv/public_html`（`PUBLIC_HTML`）か `/boot/firmware/public_html`（`bootfs`）に写し、`kiosk url -` で開き直します
 - 複製した microSD には、ページも入ります
 
@@ -234,7 +234,8 @@ kiosk url -
 | 0 | 分けません。ネットワークのページだけを開くときはこれで足ります。小さいページなら `bootfs` に置けます |
 | 1 以上 | その大きさのドライブを作り、残りを Linux が使います。Linux には 8GB 以上を残します。16GB あれば余裕があります |
 
-- ドライブは、ラズパイの最初の起動で作ります。その前に `bootfs` の `public_html` に置いたものは、自動で移します
+- URL に `-` と答えたときは、書き終わると、`make-sd.sh` が Finder で `PUBLIC_HTML` を開いて待ちます。ファイルを入れて Enter を押すと、microSD を取り出します。ラズパイの最初の起動から使えます
+- Raspberry Pi Imager で書いた microSD では、ドライブは最初の起動で作ります。その前に `bootfs` の `public_html` に置いたものは、自動で移します
 - Mac でも Windows でも開ける形式 (exFAT) です。1 つのファイルが 4GB を超えてもかまいません
 - 大きさは後から変えられません。変えるときは、microSD を作り直します
 

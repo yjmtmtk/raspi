@@ -224,7 +224,7 @@ kiosk url -
 - In `bootfs`, use only ASCII letters and numbers in file names. Files with other names, such as Japanese ones, cannot be opened. `PUBLIC_HTML` has no such limit
 - You can also change the page by writing one line with the URL in `kiosk_url.txt` in `bootfs`
 - Pages open at `http://localhost:8080/`. It works only inside the Raspberry Pi. Other devices cannot see it
-- To use this from the start, answer `-` when `make-sd.sh` asks for the URL
+- To use this from the start, answer `-` when `make-sd.sh` asks for the URL. After writing, it opens the place for your files and waits until you press Enter
 - To replace files over SSH, copy them with `sudo` to `/srv/public_html` (`PUBLIC_HTML`) or `/boot/firmware/public_html` (`bootfs`), then reopen the page with `kiosk url -`
 - A copied microSD includes your pages too
 
@@ -237,7 +237,8 @@ kiosk url -
 | 0 | No separate drive. This is enough if you only open pages from the network. Small pages fit in `bootfs` |
 | 1 or more | Makes a drive of that size and gives the rest to Linux. At least 8 GB is kept for Linux. 16 GB is comfortable |
 
-- The drive is made on the first boot of the Raspberry Pi. Files you put in `public_html` in `bootfs` before that are moved automatically
+- If you answered `-` for the URL, `make-sd.sh` opens `PUBLIC_HTML` in Finder when it has finished writing, and waits. Put your files there and press Enter, and it ejects the microSD. They are ready from the first boot
+- On a card written with Raspberry Pi Imager, the drive is made on the first boot instead. Files you put in `public_html` in `bootfs` before that are moved automatically
 - Both Mac and Windows can open it (exFAT). A single file can be larger than 4 GB
 - You cannot change the size later. Make the microSD again instead
 
