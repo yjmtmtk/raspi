@@ -46,12 +46,13 @@ FILES=(
   /etc/systemd/logind.conf.d/50-kiosk.conf
   /etc/sudoers.d/kiosk
   /usr/local/bin/kiosk
-  "$LIB"/{browser,tv,status,power,maintenance,url,screen,volume,wifi,identity,settings,settings.html,system,welcome.html}
+  "$LIB"/{browser,tv,status,power,maintenance,url,screen,volume,wifi,identity,settings,settings.html,system,welcome.html,words}
   "$SETUP"
   "$HOME/.config/sway/config"
   "$HOME/.config/kiosk-screen"
   "$HOME/.config/kiosk-night"
   "$HOME/.config/kiosk-clear"
+  "$HOME/.config/kiosk-lang"
   "$HOME/.config/wireplumber/wireplumber.conf.d/50-kiosk.conf"
   "$HOME/.bash_profile"
 )
@@ -155,7 +156,7 @@ setup() {
     -o DPkg::Lock::Timeout=300 -o APT::Keep-Downloaded-Packages=false \
     sway chromium python3 fuzzel wob \
     pipewire pipewire-pulse wireplumber rtkit \
-    fonts-ipafont-gothic fonts-ipafont-mincho \
+    fonts-noto-cjk \
     cec-utils v4l-utils ir-keytable ||
     die "パッケージを入れられませんでした。ネットワークと SD カードの空きを確かめてください"
 
@@ -178,11 +179,13 @@ setup() {
   write_url
   write_screen
   write_volume
+  write_words
   write_welcome
   write_wifi
   write_settings
   write_identity
   write_user_files "$rotate"
+  [ -z "${KIOSK_LANG:-}" ] || echo "$KIOSK_LANG" >~/.config/kiosk-lang # make-sd.sh で選んだ言語
   [ "$self" = "$SETUP" ] || put 755 "$SETUP" <"$self"
 
   step "システム設定" "Changing system settings"
@@ -415,6 +418,7 @@ write_browser() {
 
 import fcntl
 import http.server
+import io
 import json
 import os
 import re
@@ -424,12 +428,17 @@ import signal
 import socket
 import ssl
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
 import urllib.request
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 from urllib.parse import urlsplit
+
+sys.dont_write_bytecode = True
+words = SourceFileLoader("words", "/usr/local/lib/kiosk/words").load_module()
 
 URL_FILE = Path(os.environ.get("KIOSK_URL_FILE", "/boot/firmware/kiosk_url.txt"))
 # URL が空のときは、ここに置いたページを自分で配って開く。ほかの機器からは見えない
@@ -572,7 +581,7 @@ def wait_for_site():
 
 def find_pages():
     """ページのある場所を決める。専用の領域があれば、使えるようになるのを待つ"""
-    global PUBLIC, WELCOME
+    global PUBLIC
     if f" {DRIVE} " not in Path("/etc/fstab").read_text():
         return
     for _ in range(300):
@@ -582,10 +591,16 @@ def find_pages():
     else:
         log("microSD の PUBLIC_HTML を開けません")
     PUBLIC = DRIVE
-    # 使い方のページにも、この端末で使う場所を書く
-    text = Path(WELCOME).read_text().replace("<code>bootfs</code> の <code>public_html</code> に、", "<code>PUBLIC_HTML</code> というドライブに、")
-    WELCOME = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "kiosk-welcome.html")
-    Path(WELCOME).write_text(text)
+
+
+def welcome():
+    """使い方のページ。この端末で使う場所と、いまの言語にする"""
+    text = Path(WELCOME).read_text()
+    if PUBLIC == DRIVE:
+        text = text.replace("<code>bootfs</code> の <code>public_html</code> に、", "<code>PUBLIC_HTML</code> というドライブに、")
+    for ja, other in sorted(words.table(words.WELCOME).items(), key=lambda pair: -len(pair[0])):
+        text = text.replace(ja, other)
+    return text.encode()
 
 
 class Pages(http.server.SimpleHTTPRequestHandler):
@@ -605,6 +620,13 @@ class Pages(http.server.SimpleHTTPRequestHandler):
     def send_head(self):
         self.left = None
         path = self.translate_path(self.path)
+        if Path(path) == PUBLIC and not any(Path(path, name).is_file() for name in self.index_pages):
+            text = welcome()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(text)))
+            self.end_headers()
+            return io.BytesIO(text)
         wanted = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
         if not wanted or wanted[0] == "bytes=-" or not os.path.isfile(path):
             return super().send_head()
@@ -636,12 +658,6 @@ class Pages(http.server.SimpleHTTPRequestHandler):
         while self.left > 0 and (data := source.read(min(self.left, 256 * 1024))):
             outputfile.write(data)
             self.left -= len(data)
-
-    def translate_path(self, path):
-        found = super().translate_path(path)
-        if Path(found) == PUBLIC and not any(Path(found, name).is_file() for name in self.index_pages):
-            return WELCOME
-        return found
 
     def guess_type(self, path):
         kind = super().guess_type(path)
@@ -712,7 +728,7 @@ class Browser:
 
         self.proc = subprocess.Popen(
             [os.environ.get("KIOSK_CHROMIUM", "/usr/bin/chromium"), *FLAGS]
-            + [f"--user-data-dir={profile}", "--remote-debugging-pipe", f"--app={url}"],
+            + [f"--accept-lang={words.ACCEPT[words.lang()]}", f"--user-data-dir={profile}", "--remote-debugging-pipe", f"--app={url}"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -1032,6 +1048,10 @@ import struct
 import subprocess
 import sys
 import time
+from importlib.machinery import SourceFileLoader
+
+sys.dont_write_bytecode = True
+words = SourceFileLoader("words", "/usr/local/lib/kiosk/words").load_module()
 
 HOLD = 1.5  # 長押しとみなす長さ (秒)
 IDLE = 10  # 放っておくと確認を閉じるまでの長さ (秒)
@@ -1048,11 +1068,13 @@ next=Down Right
 cursor-left=none
 cursor-right=none
 """
-LOOK = """--width=22 --layer=overlay --font=sans-serif:size=32 --line-height=80
+LOOK = """--width=22 --layer=overlay --line-height=80
 --horizontal-pad=60 --vertical-pad=40 --inner-pad=24
 --background-color=1c1c1eff --text-color=d0d0d0ff --prompt-color=ffffffff --input-color=ffffffff
 --selection-color=ffffffff --selection-text-color=000000ff
 --border-color=ffffffff --border-width=3 --border-radius=24""".split()
+# 幅はどの言語でも同じにする。漢字の形は言語に合わせる
+LOOK += [f"--font=DejaVu Sans:size=32,sans-serif:lang={words.FONT[words.lang()]}:size=32"]
 
 inputs = []
 for path in glob.glob("/dev/input/event*"):
@@ -1099,11 +1121,11 @@ def show(prompt, *choices):
     config = os.memfd_create("fuzzel")
     os.write(config, KEYS)
     menu = subprocess.Popen(
-        ["fuzzel", "--dmenu", "--index", f"--config=/proc/self/fd/{config}", f"--prompt={prompt}", f"--lines={len(choices)}", *LOOK],
+        ["fuzzel", "--dmenu", "--index", f"--config=/proc/self/fd/{config}", f"--prompt={words.t(prompt)}", f"--lines={len(choices)}", *LOOK],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, pass_fds=[config],
         env={**os.environ, "LC_ALL": "C.UTF-8"},  # 日本語の設定がない端末でも、文字を出せるように
     )
-    menu.stdin.write("\n".join(choices))
+    menu.stdin.write("\n".join(map(words.t, choices)))
     menu.stdin.close()
     return menu
 
@@ -1132,7 +1154,7 @@ except BlockingIOError:  # もう出ているので閉じる
     close_dialog()
     sys.exit()
 
-menu = show("電源を切りますか？", f"やめる（{IDLE} 秒で閉じます）", "電源を切る（ボタン長押しでも切れます）")
+menu = show("電源を切りますか？", "やめる（10 秒で閉じます）", "電源を切る（ボタン長押しでも切れます）")
 last = time.monotonic()
 while menu.poll() is None:
     if key_pressed(0.1):
@@ -1477,6 +1499,265 @@ EOF
 }
 
 # URL も public_html の中も空のときに出る、使い方のページ。受け取った人がテレビで読むので、大きな字で 1 画面に収める
+write_words() {
+  put 644 "$LIB/words" <<'EOF'
+"""画面に出す言葉。日本語で書いた元の文から、選んだ言語の文を引く"""
+
+from pathlib import Path
+
+FILE = Path.home() / ".config/kiosk-lang"  # ja / en / ko / zh-Hans / zh-Hant。なければ ja
+LANGS = ["en", "ko", "zh-Hans", "zh-Hant"]
+# ページに伝える言語と、フォントを選ぶときの言語
+ACCEPT = {"ja": "ja,en", "en": "en-US,en", "ko": "ko-KR,ko,en", "zh-Hans": "zh-CN,zh,en", "zh-Hant": "zh-TW,zh,en"}
+FONT = {"ja": "ja", "en": "en", "ko": "ko", "zh-Hans": "zh-cn", "zh-Hant": "zh-tw"}
+
+
+def lang():
+    try:
+        found = FILE.read_text().strip()
+    except OSError:
+        found = "ja"
+    return found if found in ACCEPT else "ja"
+
+
+def table(words):
+    """いまの言語の対訳。日本語なら空"""
+    now = lang()
+    return {} if now == "ja" else {ja: others[LANGS.index(now)] for ja, others in words.items()}
+
+
+def t(text):
+    return table(WORDS).get(text, text)
+
+
+WORDS = {
+    # 電源ボタン
+    "電源を切ります。指を離してください": ["Turning off. Release the button", "전원을 끕니다. 손을 떼세요", "正在关机，请松开按钮", "正在關機，請放開按鈕"],
+    "やめる（10 秒で閉じます）": ["Cancel (closes in 10 s)", "취소 (10초 후 닫힘)", "取消（10 秒后关闭）", "取消（10 秒後關閉）"],
+    "電源を切る（ボタン長押しでも切れます）": ["Turn off (or hold button)", "전원 끄기 (길게 눌러도 꺼짐)", "关机（长按按钮也可关机）", "關機（長按按鈕也可關機）"],
+    "電源を切りますか？": ["Turn off?", "전원을 끌까요?", "要关机吗？", "要關機嗎？"],
+    # 設定ページの最初
+    "設定": ["Settings", "설정", "设置", "設定"],
+    "調べています…": ["Checking…", "확인 중…", "正在检查…", "正在檢查…"],
+    "確かめています…": ["Checking…", "확인 중…", "正在确认…", "正在確認…"],
+    "確かめられません": ["Could not check", "확인할 수 없음", "无法确认", "無法確認"],
+    "新しい版があります": ["Update available", "새 버전 있음", "有新版本", "有新版本"],
+    "最新です": ["Up to date", "최신 버전", "已是最新", "已是最新"],
+    "← 閉じて元の画面に戻る": ["← Close", "← 닫고 돌아가기", "← 关闭并返回", "← 關閉並返回"],
+    "← 戻る": ["← Back", "← 뒤로", "← 返回", "← 返回"],
+    "選ぶ": ["Choose", "선택", "选择", "選擇"],
+    "開くページ": ["Page to show", "표시할 페이지", "显示的页面", "顯示的頁面"],
+    "音量": ["Volume", "음량", "音量", "音量"],
+    "使えません": ["Not available", "사용할 수 없음", "不可用", "無法使用"],
+    "◀ 消音中 {0}% ▶": ["◀ Muted {0}% ▶", "◀ 음소거 {0}% ▶", "◀ 静音 {0}% ▶", "◀ 靜音 {0}% ▶"],
+    "画面": ["Display", "화면", "屏幕", "螢幕"],
+    "{0}・{1}・文字 {2}%": ["{0}, {1}, text {2}%", "{0} · {1} · 글자 {2}%", "{0}・{1}・文字 {2}%", "{0}・{1}・文字 {2}%"],
+    "本体": ["System", "기기", "本机", "本機"],
+    "更新・再起動・電源・データ": ["Update, power, data", "업데이트 · 전원 · 데이터", "更新・重启・电源・数据", "更新・重新啟動・電源・資料"],
+    "言語 / Language": ["Language", "언어 / Language", "语言 / Language", "語言 / Language"],
+    "矢印で選び、決定で開きます。「戻る」で 1 つ前に戻ります。": [
+        "Use the arrows to move and OK to open. Back returns to the previous screen.", "화살표로 고르고 확인으로 엽니다. '뒤로'를 누르면 이전 화면으로 돌아갑니다.",
+        "用方向键选择，按确定键打开。按返回键回到上一级。", "用方向鍵選擇，按確定鍵開啟。按返回鍵回到上一層。"],
+    "言語を変えました。": ["Language changed.", "언어를 변경했습니다.", "已更改语言。", "已變更語言。"],
+    "言語を変えました。表示しているサイトには、次に開いたときから伝わります。": [
+        "Language changed. The website will be told the next time it is opened.", "언어를 변경했습니다. 표시 중인 사이트에는 다음에 열 때부터 적용됩니다.",
+        "已更改语言。正在显示的网站将在下次打开时生效。", "已變更語言。正在顯示的網站將在下次開啟時生效。"],
+    "名前": ["Name", "이름", "名称", "名稱"],
+    "ネットワーク": ["Network", "네트워크", "网络", "網路"],
+    "{0}（電波 {1}%）": ["{0} (signal {1}%)", "{0} (신호 {1}%)", "{0}（信号 {1}%）", "{0}（訊號 {1}%）"],
+    "有線 LAN": ["Wired LAN", "유선 LAN", "有线网络", "有線網路"],
+    "つながっていません": ["Not connected", "연결되지 않음", "未连接", "未連線"],
+    "IP アドレス": ["IP address", "IP 주소", "IP 地址", "IP 位址"],
+    "なし": ["None", "없음", "无", "無"],
+    "microSD の空き": ["Free space on microSD", "microSD 여유 공간", "microSD 可用空间", "microSD 可用空間"],
+    "PUBLIC_HTML の空き": ["Free space on PUBLIC_HTML", "PUBLIC_HTML 여유 공간", "PUBLIC_HTML 可用空间", "PUBLIC_HTML 可用空間"],
+    "バージョン": ["Version", "버전", "版本", "版本"],
+    "{0} に導入 / Chromium {1}": ["Installed {0} / Chromium {1}", "{0} 설치 / Chromium {1}", "{0} 安装 / Chromium {1}", "{0} 安裝 / Chromium {1}"],
+    "更新": ["Update", "업데이트", "更新", "更新"],
+    # 画面
+    "横": ["Landscape", "가로", "横向", "橫向"],
+    "縦": ["Portrait", "세로", "竖向", "直向"],
+    "横（上下が逆）": ["Landscape (flipped)", "가로 (상하 반전)", "横向（倒置）", "橫向（倒置）"],
+    "縦（上下が逆）": ["Portrait (flipped)", "세로 (상하 반전)", "竖向（倒置）", "直向（倒置）"],
+    "フル HD": ["Full HD", "풀 HD", "全高清", "Full HD"],
+    "フル HD（標準）": ["Full HD (default)", "풀 HD (기본)", "全高清（默认）", "Full HD（預設）"],
+    "4K（対応する画面だけ）": ["4K (if the screen supports it)", "4K (지원하는 화면만)", "4K（仅限支持的屏幕）", "4K（僅限支援的螢幕）"],
+    "100%（標準）": ["100% (default)", "100% (기본)", "100%（默认）", "100%（預設）"],
+    "いまここ": ["Current", "현재", "当前", "目前"],
+    "向き": ["Orientation", "방향", "方向", "方向"],
+    "画面の向き": ["Orientation", "화면 방향", "屏幕方向", "螢幕方向"],
+    "解像度": ["Resolution", "해상도", "分辨率", "解析度"],
+    "文字の大きさ": ["Text size", "글자 크기", "文字大小", "文字大小"],
+    "夜に画面を消す": ["Turn screen off at night", "밤에 화면 끄기", "夜间关闭屏幕", "夜間關閉螢幕"],
+    "しない": ["Off", "안 함", "关闭", "關閉"],
+    "{0} から {1} まで": ["{0} to {1}", "{0}부터 {1}까지", "{0} 至 {1}", "{0} 至 {1}"],
+    "変えた後に映らなくなっても、15 秒で元に戻ります。": [
+        "If the picture disappears after a change, it goes back in 15 seconds.", "변경 후 화면이 나오지 않아도 15초 후 원래대로 돌아갑니다.",
+        "更改后即使没有画面，15 秒后也会恢复。", "變更後即使沒有畫面，15 秒後也會恢復。"],
+    "見えていますか？": ["Can you see this?", "화면이 보이나요?", "能看到画面吗？", "看得到畫面嗎？"],
+    "このままにする": ["Keep this", "이대로 유지", "保持现状", "維持現狀"],
+    "元に戻す": ["Go back", "되돌리기", "恢复原状", "恢復原狀"],
+    "{0} 秒で元に戻ります。": ["Going back in {0} seconds.", "{0}초 후 원래대로 돌아갑니다.", "{0} 秒后恢复原状。", "{0} 秒後恢復原狀。"],
+    "時間が過ぎたので、元に戻しました": ["Time ran out, so it was changed back", "시간이 지나 원래대로 되돌렸습니다", "已超时，已恢复原状", "已逾時，已恢復原狀"],
+    "消す時刻": ["Turn off at", "끄는 시각", "关闭时间", "關閉時間"],
+    "つける時刻": ["Turn on at", "켜는 시각", "开启时间", "開啟時間"],
+    "◀ する ▶": ["◀ On ▶", "◀ 사용 ▶", "◀ 开启 ▶", "◀ 開啟 ▶"],
+    "◀ しない ▶": ["◀ Off ▶", "◀ 안 함 ▶", "◀ 关闭 ▶", "◀ 關閉 ▶"],
+    "左右で変えます。いまの時刻は {0} です。\n消えている間も、キーを押すと 10 分つきます。": [
+        "Change with left and right. It is now {0}.\nWhile the screen is off, any key turns it on for 10 minutes.", "좌우로 변경합니다. 현재 시각은 {0}입니다.\n꺼져 있을 때 키를 누르면 10분간 켜집니다.",
+        "用左右键更改。当前时间是 {0}。\n屏幕关闭时，按任意键可开启 10 分钟。", "用左右鍵變更。目前時間是 {0}。\n螢幕關閉時，按任意鍵可開啟 10 分鐘。"],
+    # 本体
+    "最新版に更新する": ["Update to the latest version", "최신 버전으로 업데이트", "更新到最新版本", "更新到最新版本"],
+    "最新版に更新しますか？": ["Update to the latest version?", "최신 버전으로 업데이트할까요?", "要更新到最新版本吗？", "要更新到最新版本嗎？"],
+    "更新する": ["Update", "업데이트", "更新", "更新"],
+    "数分かかり、終わると自動で再起動します。URL や Wi-Fi はそのままです。": [
+        "This takes a few minutes and restarts at the end. The URL and Wi-Fi are kept.", "몇 분 걸리며, 끝나면 자동으로 다시 시작합니다. URL과 Wi-Fi는 그대로입니다.",
+        "需要几分钟，完成后自动重启。URL 和 Wi-Fi 保持不变。", "需要幾分鐘，完成後自動重新啟動。URL 和 Wi-Fi 維持不變。"],
+    "再起動する": ["Restart", "다시 시작", "重启", "重新啟動"],
+    "再起動しますか？": ["Restart?", "다시 시작할까요?", "要重启吗？", "要重新啟動嗎？"],
+    "再起動しています…": ["Restarting…", "다시 시작하는 중…", "正在重启…", "正在重新啟動…"],
+    "電源を切る": ["Turn off", "전원 끄기", "关机", "關機"],
+    "電源を切っています…": ["Turning off…", "전원을 끄는 중…", "正在关机…", "正在關機…"],
+    "やめる": ["Cancel", "취소", "取消", "取消"],
+    "ブラウザのデータを消す": ["Clear browser data", "브라우저 데이터 삭제", "清除浏览器数据", "清除瀏覽器資料"],
+    "キャッシュだけ消す": ["Clear cache only", "캐시만 삭제", "仅清除缓存", "僅清除快取"],
+    "ログインは残る": ["Keeps logins", "로그인 유지", "保留登录", "保留登入"],
+    "全部消す": ["Clear everything", "모두 삭제", "全部清除", "全部清除"],
+    "ログインも消える": ["Removes logins too", "로그인도 삭제", "登录也会清除", "登入也會清除"],
+    "ブラウザのデータを全部消しますか？": ["Clear all browser data?", "브라우저 데이터를 모두 삭제할까요?", "要清除所有浏览器数据吗？", "要清除所有瀏覽器資料嗎？"],
+    "消えるもの: キャッシュ、Cookie、ログイン状態、ページが端末に保存したデータ\n残るもの: 開くページの URL、Wi-Fi、画面などの設定\n消したものは、元に戻せません。": [
+        "Removed: cache, cookies, logins, data saved by pages\nKept: page URL, Wi-Fi, display and other settings\nThis cannot be undone.",
+        "삭제: 캐시, 쿠키, 로그인 상태, 페이지가 저장한 데이터\n유지: 표시할 페이지의 URL, Wi-Fi, 화면 등의 설정\n삭제한 내용은 되돌릴 수 없습니다.",
+        "清除：缓存、Cookie、登录状态、页面保存的数据\n保留：页面 URL、Wi-Fi、屏幕等设置\n清除后无法恢复。", "清除：快取、Cookie、登入狀態、頁面儲存的資料\n保留：頁面 URL、Wi-Fi、螢幕等設定\n清除後無法復原。"],
+    "古い表示が直らないときは「キャッシュだけ消す」を選びます。消した後、ページを開き直します。": [
+        "If an old page keeps showing, choose “Clear cache only”. The page is reopened afterwards.", "이전 화면이 계속 나오면 '캐시만 삭제'를 고르세요. 삭제 후 페이지를 다시 엽니다.",
+        "如果一直显示旧页面，请选择“仅清除缓存”。清除后会重新打开页面。", "如果一直顯示舊頁面，請選擇「僅清除快取」。清除後會重新開啟頁面。"],
+    "出荷時の状態に戻す": ["Factory reset", "공장 초기화", "恢复出厂设置", "恢復原廠設定"],
+    "出荷時の状態に戻しますか？": ["Factory reset?", "공장 초기화할까요?", "要恢复出厂设置吗？", "要恢復原廠設定嗎？"],
+    "消して再起動する": ["Erase and restart", "삭제하고 다시 시작", "清除并重启", "清除並重新啟動"],
+    "消えるもの: 開くページの URL、登録した Wi-Fi、ページのログイン状態、解像度・文字の大きさ・夜の設定・音量\n残るもの: 名前、言語、画面の向き、public_html の中身\n消したものは、元に戻せません。": [
+        "Removed: page URLs, saved Wi-Fi, logins, resolution, text size, night setting, volume\nKept: name, language, orientation, files in public_html\nThis cannot be undone.",
+        "삭제: 페이지 URL, 저장한 Wi-Fi, 로그인 상태, 해상도·글자 크기·야간 설정·음량\n유지: 이름, 언어, 화면 방향, public_html의 내용\n삭제한 내용은 되돌릴 수 없습니다.",
+        "清除：页面 URL、已保存的 Wi-Fi、登录状态、分辨率、文字大小、夜间设置、音量\n保留：名称、语言、屏幕方向、public_html 的内容\n清除后无法恢复。",
+        "清除：頁面 URL、已儲存的 Wi-Fi、登入狀態、解析度、文字大小、夜間設定、音量\n保留：名稱、語言、螢幕方向、public_html 的內容\n清除後無法復原。"],
+    "消しています…": ["Erasing…", "삭제하는 중…", "正在清除…", "正在清除…"],
+    "更新しています…": ["Updating…", "업데이트하는 중…", "正在更新…", "正在更新…"],
+    "最新版を確かめています": ["Checking for the latest version", "최신 버전을 확인하는 중", "正在检查最新版本", "正在檢查最新版本"],
+    "{0}\n電源を切らずにお待ちください。終わると再起動します。": [
+        "{0}\nPlease do not turn off the power. It restarts at the end.", "{0}\n전원을 끄지 말고 기다려 주세요. 끝나면 다시 시작합니다.", "{0}\n请勿关闭电源。完成后会自动重启。", "{0}\n請勿關閉電源。完成後會自動重新啟動。"],
+    "すでに最新です。": ["Already up to date.", "이미 최신 버전입니다.", "已经是最新版本。", "已經是最新版本。"],
+    "確認": ["Checking", "확인", "检查", "檢查"],
+    "必要なパッケージ (数分かかります)": ["Installing packages (a few minutes)", "필요한 패키지 설치 (몇 분 소요)", "安装所需软件包（需要几分钟）", "安裝所需套件（需要幾分鐘）"],
+    "いまの設定の控え": ["Backing up settings", "현재 설정 백업", "备份当前设置", "備份目前設定"],
+    "起動スクリプト": ["Installing the kiosk", "키오스크 설치", "安装启动脚本", "安裝啟動指令碼"],
+    "システム設定": ["Changing system settings", "시스템 설정", "系统设置", "系統設定"],
+    "片付け": ["Cleaning up", "정리", "清理", "清理"],
+    "更新できませんでした。ネットワークを確かめてください": ["Could not update. Check the network", "업데이트하지 못했습니다. 네트워크를 확인하세요", "无法更新，请检查网络", "無法更新，請檢查網路"],
+    "別の導入か更新が動いています。終わるのを待ってから実行してください": ["Another update is running. Wait until it finishes", "다른 업데이트가 진행 중입니다. 끝난 후 다시 하세요", "另一个更新正在进行，请等待完成", "另一個更新正在進行，請等待完成"],
+    "変えられませんでした": ["Could not change it", "변경하지 못했습니다", "无法更改", "無法變更"],
+    "できませんでした。電源ボタンを長押しすると切れます": ["That did not work. Hold the power button to turn off", "실패했습니다. 전원 버튼을 길게 누르면 꺼집니다", "操作失败。长按电源按钮可关机", "操作失敗。長按電源按鈕可關機"],
+    "うまくいきませんでした": ["Something went wrong", "문제가 발생했습니다", "操作失败", "操作失敗"],
+    # 開くページ
+    "URL を入れる": ["Enter a URL", "URL 입력", "输入 URL", "輸入 URL"],
+    "開くページの URL": ["URL of the page", "표시할 페이지의 URL", "要显示的页面 URL", "要顯示的頁面 URL"],
+    "microSD の中のページ": ["Page on the microSD", "microSD의 페이지", "microSD 中的页面", "microSD 中的頁面"],
+    "microSD の中のページを開く": ["Open the page on the microSD", "microSD의 페이지 열기", "打开 microSD 中的页面", "開啟 microSD 中的頁面"],
+    "microSD の中のページは、public_html に置いたものです。": ["The page on the microSD is the one placed in public_html.", "microSD의 페이지는 public_html에 넣은 것입니다.", "microSD 中的页面是放在 public_html 里的内容。", "microSD 中的頁面是放在 public_html 裡的內容。"],
+    "前に開いていたページも選べます。": ["You can also choose a page you used before.", "이전에 연 페이지도 고를 수 있습니다.", "也可以选择以前打开过的页面。", "也可以選擇以前開啟過的頁面。"],
+    "このページを開く": ["Open this page", "이 페이지 열기", "打开此页面", "開啟此頁面"],
+    "一覧から消す": ["Remove from the list", "목록에서 삭제", "从列表中删除", "從清單中刪除"],
+    "変えています…": ["Changing…", "변경하는 중…", "正在更改…", "正在變更…"],
+    "変えませんでした: {0}": ["Not changed: {0}", "변경하지 않았습니다: {0}", "未更改：{0}", "未變更：{0}"],
+    "URL に空白が入っています": ["the URL contains a space", "URL에 공백이 있습니다", "URL 中有空格", "URL 中有空格"],
+    "https:// か http:// で始まる URL を入れてください": ["enter a URL that starts with https:// or http://", "https:// 또는 http://로 시작하는 URL을 입력하세요", "请输入以 https:// 或 http:// 开头的 URL", "請輸入以 https:// 或 http:// 開頭的 URL"],
+    "前の URL を覚えていません": ["there is no earlier URL", "이전 URL이 없습니다", "没有以前的 URL", "沒有以前的 URL"],
+    "前の URL を覚えられませんでした": ["could not save the earlier URL", "이전 URL을 저장하지 못했습니다", "无法保存以前的 URL", "無法儲存以前的 URL"],
+    "保存できませんでした": ["could not save", "저장하지 못했습니다", "无法保存", "無法儲存"],
+    # Wi-Fi
+    "強": ["strong", "강함", "强", "強"],
+    "中": ["medium", "보통", "中", "中"],
+    "弱": ["weak", "약함", "弱", "弱"],
+    "電波 {0}": ["Signal: {0}", "신호 {0}", "信号 {0}", "訊號 {0}"],
+    "いまここ・電波 {0}": ["Connected, signal: {0}", "연결됨 · 신호 {0}", "已连接・信号 {0}", "已連線・訊號 {0}"],
+    "登録済み・電波 {0}": ["Saved, signal: {0}", "저장됨 · 신호 {0}", "已保存・信号 {0}", "已儲存・訊號 {0}"],
+    "探しています…": ["Searching…", "찾는 중…", "正在搜索…", "正在搜尋…"],
+    "ここにない名前を入れる": ["Enter another name", "다른 이름 입력", "输入其他名称", "輸入其他名稱"],
+    "もう一度探す": ["Search again", "다시 찾기", "重新搜索", "重新搜尋"],
+    "つなぐ Wi-Fi を選んでください。": ["Choose a Wi-Fi network.", "연결할 Wi-Fi를 고르세요.", "请选择要连接的 Wi-Fi。", "請選擇要連線的 Wi-Fi。"],
+    "Wi-Fi が見つかりません。": ["No Wi-Fi networks found.", "Wi-Fi를 찾을 수 없습니다.", "找不到 Wi-Fi。", "找不到 Wi-Fi。"],
+    "ユーザー名を入れる Wi-Fi（会社や学校向け）には、ここではつなげません。": [
+        "Wi-Fi that needs a user name (for offices or schools) cannot be used here.", "사용자 이름이 필요한 Wi-Fi(회사·학교용)는 여기서 연결할 수 없습니다.", "此处无法连接需要用户名的 Wi-Fi（公司或学校用）。", "此處無法連線需要使用者名稱的 Wi-Fi（公司或學校用）。"],
+    "前のパスワードでつなぐ": ["Connect with the saved password", "저장된 비밀번호로 연결", "用已保存的密码连接", "用已儲存的密碼連線"],
+    "パスワードを入れ直す": ["Enter the password again", "비밀번호 다시 입력", "重新输入密码", "重新輸入密碼"],
+    "「{0}」のパスワード": ["Password for “{0}”", "'{0}'의 비밀번호", "“{0}”的密码", "「{0}」的密碼"],
+    "長さが合いません（{0} 文字）。8 文字から 63 文字のはずです。": ["Wrong length ({0}). It should be 8 to 63 characters.", "길이가 맞지 않습니다({0}자). 8~63자여야 합니다.", "长度不对（{0} 个字符）。应为 8 到 63 个字符。", "長度不對（{0} 個字元）。應為 8 到 63 個字元。"],
+    "パスワードがない Wi-Fi なら、空のまま「決定」を押します。": ["If it has no password, leave this empty and press OK.", "비밀번호가 없는 Wi-Fi라면 비워 두고 '확인'을 누르세요.", "如果没有密码，请留空并按“确定”。", "如果沒有密碼，請留空並按「確定」。"],
+    "打ち間違いに気づけるように、そのまま表示します。": ["The password is shown as you type.", "잘못 입력하지 않도록 그대로 표시합니다.", "为避免输错，密码会直接显示。", "為避免輸錯，密碼會直接顯示。"],
+    "Wi-Fi の名前": ["Wi-Fi name", "Wi-Fi 이름", "Wi-Fi 名称", "Wi-Fi 名稱"],
+    "名前の長さが合いません。": ["The name is empty or too long.", "이름의 길이가 맞지 않습니다.", "名称长度不对。", "名稱長度不對。"],
+    "「{0}」につないでいます…": ["Connecting to “{0}”…", "'{0}'에 연결하는 중…", "正在连接“{0}”…", "正在連線「{0}」…"],
+    "数分かかることがあります。つながらなければ、元の Wi-Fi に戻します。": ["This may take a few minutes. If it fails, the previous Wi-Fi is used again.", "몇 분 걸릴 수 있습니다. 연결되지 않으면 이전 Wi-Fi로 돌아갑니다.", "可能需要几分钟。如果无法连接，会恢复原来的 Wi-Fi。", "可能需要幾分鐘。如果無法連線，會恢復原來的 Wi-Fi。"],
+    "「{0}」につながりました。次からは自動でつながります。": ["Connected to “{0}”. It will connect automatically from now on.", "'{0}'에 연결되었습니다. 다음부터는 자동으로 연결됩니다.", "已连接到“{0}”。以后会自动连接。", "已連線到「{0}」。以後會自動連線。"],
+    "もう一度つなぐ": ["Try again", "다시 연결", "重新连接", "重新連線"],
+    "つながりませんでした": ["Could not connect", "연결하지 못했습니다", "无法连接", "無法連線"],
+    "パスワードと電波を確かめてください。": ["Check the password and the signal.", "비밀번호와 신호를 확인하세요.", "请检查密码和信号。", "請檢查密碼和訊號。"],
+    "パスワードと電波を確かめてください。元の Wi-Fi に戻しました。": ["Check the password and the signal. The previous Wi-Fi is in use again.", "비밀번호와 신호를 확인하세요. 이전 Wi-Fi로 돌아갔습니다.", "请检查密码和信号。已恢复原来的 Wi-Fi。", "請檢查密碼和訊號。已恢復原來的 Wi-Fi。"],
+    "使えない文字が入っています": ["Some characters cannot be used", "사용할 수 없는 문자가 있습니다", "包含不能使用的字符", "包含不能使用的字元"],
+    "いま、つなぎ替えている途中です。1 分ほど待ってからやり直してください": ["Wi-Fi is being changed now. Try again in about a minute", "지금 연결을 바꾸는 중입니다. 1분쯤 후 다시 하세요", "正在切换连接，请约 1 分钟后重试", "正在切換連線，請約 1 分鐘後重試"],
+    "途中で止まりました。もう一度やり直してください": ["It stopped halfway. Please try again", "도중에 멈췄습니다. 다시 시도하세요", "中途停止了，请重试", "中途停止了，請重試"],
+    "登録した Wi-Fi を消せませんでした": ["Could not remove the saved Wi-Fi", "저장한 Wi-Fi를 삭제하지 못했습니다", "无法删除已保存的 Wi-Fi", "無法刪除已儲存的 Wi-Fi"],
+    "Wi-Fi の設定を動かせませんでした": ["Could not open the Wi-Fi settings", "Wi-Fi 설정을 실행하지 못했습니다", "无法运行 Wi-Fi 设置", "無法執行 Wi-Fi 設定"],
+    # キーボード
+    "決定": ["OK", "확인", "确定", "確定"],
+    "大文字": ["ABC", "대문자", "大写", "大寫"],
+    "小文字": ["abc", "소문자", "小写", "小寫"],
+    "記号": ["#+=", "기호", "符号", "符號"],
+    "英数字": ["abc123", "영문·숫자", "字母数字", "英數字"],
+    "空白": ["Space", "공백", "空格", "空格"],
+    "1 字消す": ["Delete", "지우기", "删除", "刪除"],
+    "← やめる": ["← Cancel", "← 취소", "← 取消", "← 取消"],
+}
+
+# 使い方のページ (welcome.html)
+WELCOME = {
+    '<html lang="ja">': ['<html lang="en">', '<html lang="ko">', '<html lang="zh-Hans">', '<html lang="zh-Hant">'],
+    "はじめに": ["Getting started", "시작하기", "入门", "開始使用"],
+    "このラズパイの使い方": ["How to use this Raspberry Pi", "이 라즈베리 파이 사용법", "本树莓派的使用方法", "本樹莓派的使用方法"],
+    "電源を入れると、決めたページを全画面で開きます。<br>まだ何も決めていないので、この説明が出ています。": [
+        "When turned on, it shows your page in full screen.<br>No page is set yet, so you see this guide.", "전원을 켜면 정해 둔 페이지를 전체 화면으로 엽니다.<br>아직 정하지 않아서 이 안내가 나옵니다.",
+        "通电后会全屏打开指定的页面。<br>目前尚未指定页面，因此显示本说明。", "接上電源後會以全螢幕開啟指定的頁面。<br>目前尚未指定頁面，因此顯示本說明。"],
+    "くわしい説明": ["Full guide", "자세한 안내", "详细说明", "詳細說明"],
+    "自分のページを出す": ["Show your own page", "내 페이지 표시하기", "显示自己的页面", "顯示自己的頁面"],
+    "Web サイトを開く": ["Show a website", "웹사이트 열기", "打开网站", "開啟網站"],
+    "Wi-Fi につなぐ": ["Connect to Wi-Fi", "Wi-Fi 연결하기", "连接 Wi-Fi", "連線 Wi-Fi"],
+    "リモコンと電源": ["Remote and power", "리모컨과 전원", "遥控器和电源", "遙控器和電源"],
+    "電源を切り、microSD をパソコンに挿す": ["Turn off the power and put the microSD in a computer", "전원을 끄고 microSD를 컴퓨터에 꽂습니다", "关闭电源，把 microSD 插入电脑", "關閉電源，把 microSD 插入電腦"],
+    "<code>bootfs</code> の <code>public_html</code> に、自分の <code>index.html</code> を置く": [
+        "Put your <code>index.html</code> in <code>public_html</code> on <code>bootfs</code>", "<code>bootfs</code>의 <code>public_html</code>에 내 <code>index.html</code>을 넣습니다",
+        "把自己的 <code>index.html</code> 放入 <code>bootfs</code> 的 <code>public_html</code>", "把自己的 <code>index.html</code> 放入 <code>bootfs</code> 的 <code>public_html</code>"],
+    "<code>PUBLIC_HTML</code> というドライブに、自分の <code>index.html</code> を置く": [
+        "Put your <code>index.html</code> on the drive named <code>PUBLIC_HTML</code>", "<code>PUBLIC_HTML</code> 드라이브에 내 <code>index.html</code>을 넣습니다",
+        "把自己的 <code>index.html</code> 放入名为 <code>PUBLIC_HTML</code> 的磁盘", "把自己的 <code>index.html</code> 放入名為 <code>PUBLIC_HTML</code> 的磁碟"],
+    "microSD を戻して、電源を入れる": ["Put the microSD back and turn on the power", "microSD를 다시 꽂고 전원을 켭니다", "把 microSD 插回，打开电源", "把 microSD 插回，打開電源"],
+    "<code>bootfs</code> の <code>kiosk_url.txt</code> に、URL を 1 行だけ書く。空に戻すと <code>public_html</code> を開く": [
+        "Write the URL on one line in <code>kiosk_url.txt</code> on <code>bootfs</code>. Empty it to show <code>public_html</code> again", "<code>bootfs</code>의 <code>kiosk_url.txt</code>에 URL을 한 줄로 씁니다. 비우면 <code>public_html</code>을 엽니다",
+        "在 <code>bootfs</code> 的 <code>kiosk_url.txt</code> 中写入一行 URL。清空则打开 <code>public_html</code>", "在 <code>bootfs</code> 的 <code>kiosk_url.txt</code> 中寫入一行 URL。清空則開啟 <code>public_html</code>"],
+    "リモコンの「戻る」か、キーボードの <code>Esc</code> を、2 秒以内に 5 回押す": [
+        "Press Back on the remote or <code>Esc</code> on a keyboard 5 times within 2 seconds", "리모컨의 '뒤로'나 키보드의 <code>Esc</code>를 2초 안에 5번 누릅니다",
+        "在 2 秒内按 5 次遥控器的返回键或键盘的 <code>Esc</code>", "在 2 秒內按 5 次遙控器的返回鍵或鍵盤的 <code>Esc</code>"],
+    "設定の画面で「Wi-Fi」を選ぶ": ["Choose “Wi-Fi” in the settings", "설정 화면에서 'Wi-Fi'를 고릅니다", "在设置画面中选择“Wi-Fi”", "在設定畫面中選擇「Wi-Fi」"],
+    "矢印と決定でパスワードを入れる": ["Enter the password with the arrows and OK", "화살표와 확인으로 비밀번호를 입력합니다", "用方向键和确定键输入密码", "用方向鍵和確定鍵輸入密碼"],
+    "有線 LAN は、挿すだけで使えます。": ["Wired LAN works as soon as you plug it in.", "유선 LAN은 꽂기만 하면 됩니다.", "有线网络插上即可使用。", "有線網路插上即可使用。"],
+    "電源ボタンを短く押すと、切るかどうかを聞く": ["Press the power button briefly to be asked before turning off", "전원 버튼을 짧게 누르면 끌지 물어봅니다", "短按电源按钮，会询问是否关机", "短按電源按鈕，會詢問是否關機"],
+    "1.5 秒押し続けると、聞かずに切れる": ["Hold it for 1.5 seconds to turn off without asking", "1.5초 동안 누르면 묻지 않고 꺼집니다", "按住 1.5 秒，直接关机", "按住 1.5 秒，直接關機"],
+    "音量キーで、音の大きさが変わる": ["The volume keys change the volume", "음량 키로 소리 크기를 바꿉니다", "用音量键调节音量", "用音量鍵調整音量"],
+    "「戻る」を続けて 5 回押すと、設定の画面が出る。URL、向き、音量なども変えられる": [
+        "Press Back 5 times in a row for the settings: URL, orientation, volume, language and more", "'뒤로'를 연속 5번 누르면 설정 화면이 나옵니다. URL, 방향, 음량 등도 바꿀 수 있습니다",
+        "连续按 5 次返回键会出现设置画面，可更改 URL、方向、音量等", "連續按 5 次返回鍵會出現設定畫面，可變更 URL、方向、音量等"],
+}
+EOF
+}
+
 write_welcome() {
   put 644 "$LIB/welcome.html" <<'EOF'
 <!doctype html>
@@ -1977,7 +2258,7 @@ def network():
     for row in run("nmcli", "-t", "-e", "no", "-f", "IN-USE,SIGNAL,SSID", "device", "wifi", "list", "--rescan", "no").stdout.splitlines():
         used, signal_, ssid = (row.split(":", 2) + ["", ""])[:3]
         if used == "*":
-            return f"{ssid}（電波 {signal_}%）"
+            return ["{0}（電波 {1}%）", ssid, signal_]
     kinds = run("nmcli", "-t", "-f", "TYPE,STATE", "device").stdout.splitlines()
     return "有線 LAN" if "ethernet:connected" in kinds else "つながっていません"
 
@@ -2033,7 +2314,7 @@ def status():
             ["IP アドレス", browser.local_ip() or "なし"],
             ["microSD の空き", f"{disk.free / 1e9:.0f} GB / {disk.total / 1e9:.0f} GB"],
             *([["PUBLIC_HTML の空き", f"{pages.free / 1e9:.1f} GB / {pages.total / 1e9:.0f} GB"]] if pages else []),
-            ["バージョン", f"{time.strftime('%Y-%m-%d', installed)} に導入 / Chromium {chromium}"],
+            ["バージョン", ["{0} に導入 / Chromium {1}", time.strftime("%Y-%m-%d", installed), chromium]],
         ],
     }
 
@@ -2041,8 +2322,10 @@ def status():
 def set_url(url):
     # 引数にすると記録に残るので、キーボードから入れるときと同じ道で渡す
     done = run("sudo", "-n", f"{LIB}/url", text=url + "\n")
-    lines = done.stderr.strip().splitlines()
-    return {} if done.returncode == 0 else {"error": lines[-1] if lines else "変えられませんでした"}
+    if done.returncode == 0:
+        return {}
+    reason = re.search(r"^変えませんでした: (.*)", done.stderr, re.M)
+    return {"error": ["変えませんでした: {0}", reason[1]] if reason else "変えられませんでした"}
 
 
 revert = None  # 画面を試しに変えている間の、元に戻す手順
@@ -2108,7 +2391,9 @@ def update():
     text = UPDATE.read_text()
     if done.returncode:
         reason = re.search(r"^理由: (.*)", text, re.M)
-        return {"error": reason[1] if reason else "更新できませんでした。ネットワークを確かめてください"}
+        # 訳のない理由は、日本語のときだけそのまま出す
+        known = reason and (browser.words.lang() == "ja" or reason[1] in browser.words.WORDS)
+        return {"error": reason[1] if known else "更新できませんでした。ネットワークを確かめてください"}
     return {"latest": "すでに最新です" in text}
 
 
@@ -2119,19 +2404,37 @@ def latest():
 
 
 def update_step():
-    steps = re.findall(r"^== (.*)", UPDATE.read_text() if UPDATE.exists() else "", re.M)
-    return {"step": steps[-1] if steps else ""}
+    steps = re.findall(r"^== (\[\S+\]) (.*)", UPDATE.read_text() if UPDATE.exists() else "", re.M)
+    return {"step": ["{0} {1}", *steps[-1]] if steps else ""}
+
+
+def speak():
+    """いまの言語と、その対訳"""
+    return {"lang": browser.words.lang(), "words": browser.words.table(browser.words.WORDS)}
+
+
+def set_lang(lang):
+    browser.words.FILE.write_text(lang + "\n")
+    here = browser.read_url() == browser.LOCAL
+    if here:  # 使い方のページを、選んだ言語で開き直す
+        reopen()
+    return {"here": here, **speak()}
+
+
+def reopen():
+    """いつものページのブラウザを閉じる。見張りがすぐに開き直す"""
+    run("pkill", "-TERM", "-f", "--", "--user-data-dir=[^ ]*/kiosk-chromium ")
 
 
 def clear(what):
-    """いつものページのブラウザのデータを消す。閉じると、見張りが消してから開き直す"""
+    """いつものページのブラウザのデータを、開き直すときに消す"""
     CLEAR.write_text(what)
-    run("pkill", "-TERM", "-f", "--", "--user-data-dir=[^ ]*/kiosk-chromium ")
+    reopen()
     return {}
 
 
 def reset():
-    """受け取った人が最初から使えるように、入れたものを消す。名前、向き、public_html の中身は変えない"""
+    """受け取った人が最初から使えるように、入れたものを消す。名前、言語、向き、public_html の中身は変えない"""
     CLEAR.write_text("all")  # この後 URL を変えるとブラウザが開き直すので、その前に置く
     for step in (lambda: set_url("-"), lambda: system("urls", "forget"), lambda: wifi("forget")):
         if "error" in (result := step()):
@@ -2150,6 +2453,8 @@ def power(command):
 
 
 ACTIONS = {
+    "speak": speak,
+    "lang": set_lang,
     "status": status,
     "volume": volume,
     "networks": lambda: wifi("list"),
@@ -2327,7 +2632,7 @@ EOF
   button:focus { background: #fff; color: #000 }
   .list button { flex: none; display: flex; justify-content: space-between; gap: 3vmin; text-align: left }
   .list span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre }
-  .list span + span { color: #9fe0ff; flex: none; max-width: 55% }
+  .list span + span { color: #9fe0ff; flex: none; max-width: 72% }
   .list button:focus span + span { color: #24506b }
   dl { flex: 1; align-self: flex-start; background: #1b232e; border-radius: 1.6vmin; padding: 2.6vmin 3.2vmin; min-width: 0 }
   @media (orientation: portrait) { dl { flex: none; align-self: stretch } }
@@ -2345,7 +2650,7 @@ EOF
 <script>
 const $ = q => document.querySelector(q);
 const waiting = new Map();
-let number = 0, back, typed, newest;
+let number = 0, back, typed, newest, words = {};
 
 // 頼みごとはパイプを通して settings に届き、返事は answer で戻る
 const ask = (what, ...args) => new Promise(done => {
@@ -2355,11 +2660,15 @@ const ask = (what, ...args) => new Promise(done => {
 const answer = (id, result) => { waiting.get(id)?.(result); waiting.delete(id); };
 const close = () => ask("close");
 
-const el = (tag, text, more) => Object.assign(document.createElement(tag), { textContent: text }, more);
-const note = (text = "", bad) => { $("#note").textContent = text; $("#note").className = bad ? "bad" : ""; };
+// 日本語の文から、いまの言語の文を引く。["{0} 秒で…", 5] のように、入れるものを続けてもよい
+const t = text => Array.isArray(text) ? t(text[0]).replace(/\{(\d)\}/g, (_, i) => t(text[+i + 1])) : words[text] || String(text);
+const speak = r => { words = r.words; document.documentElement.lang = r.lang; };
+
+const el = (tag, text, more) => Object.assign(document.createElement(tag), { textContent: t(text) }, more);
+const note = (text = "", bad) => { $("#note").textContent = t(text); $("#note").className = bad ? "bad" : ""; };
 
 function screen(title, goBack, ...parts) {
-  $("h1").textContent = title;
+  $("h1").textContent = t(title);
   note();
   back = goBack;
   typed = null;
@@ -2379,7 +2688,7 @@ function list(items) {
   return box;
 }
 
-const level = v => v.level === null ? "使えません" : `◀ ${v.muted ? "消音中 " : ""}${v.level}% ▶`;
+const level = v => v.level === null ? "使えません" : v.muted ? ["◀ 消音中 {0}% ▶", v.level] : `◀ ${v.level}% ▶`;
 
 const TURNS = { 0: "横", 90: "縦", 180: "横（上下が逆）", 270: "縦（上下が逆）" };
 const SIZES = { fhd: "フル HD", "4k": "4K" };
@@ -2393,24 +2702,40 @@ async function home(message = "", bad, focus = 1) {
   for (const [name, value] of s.info || []) info.append(el("dt", name), el("dd", value));
   const version = el("dd", newest || "確かめています…");
   info.append(el("dt", "更新"), version);
-  newest || ask("latest").then(r => version.textContent = newest = r.text || r.error);
+  newest || ask("latest").then(r => version.textContent = t(newest = r.text || r.error));
   const change = async way => {
     const v = await ask("volume", way);
-    if (button.isConnected) button.lastChild.textContent = level(v);
+    if (button.isConnected) button.lastChild.textContent = t(level(v));
   };
   const menu = list([
     ["← 閉じて元の画面に戻る", "", close],
     ["Wi-Fi", "選ぶ", networks],
     ["開くページ", s.site, () => site(s)],
     ["音量", s.volume ? level(s.volume) : "", null, change],
-    ["画面", `${TURNS[s.rotate]}・${SIZES[s.size]}・文字 ${s.zoom}%`, () => display(s)],
+    ["画面", ["{0}・{1}・文字 {2}%", TURNS[s.rotate], SIZES[s.size], s.zoom], () => display(s)],
     ["本体", "更新・再起動・電源・データ", () => machine(s)],
+    ["言語 / Language", LANGS[document.documentElement.lang], languages],
   ]);
   if (s.error) return screen("設定", close, menu), note(s.error, true), menu.firstChild.focus();
   const button = menu.children[3];
   screen("設定", close, menu, info);
   note(message || "矢印で選び、決定で開きます。「戻る」で 1 つ前に戻ります。", bad);
   menu.children[focus].focus();
+}
+
+const LANGS = { ja: "日本語", en: "English", ko: "한국어", "zh-Hans": "简体中文", "zh-Hant": "繁體中文" };
+
+function languages() {
+  const up = () => home("", false, 6);
+  const now = document.documentElement.lang;
+  const menu = list([["← 戻る", "", up], ...Object.entries(LANGS).map(([lang, name]) => [name, lang === now ? "いまここ" : "", async () => {
+    const r = await ask("lang", lang);
+    if (r.error) return note(r.error, true);
+    speak(r);
+    home(r.here ? "言語を変えました。" : "言語を変えました。表示しているサイトには、次に開いたときから伝わります。", false, 6);
+  }])]);
+  screen("言語 / Language", up, menu);
+  menu.children[1 + Object.keys(LANGS).indexOf(now)].focus();
 }
 
 // 画面の設定。変えた後は、見えているかを聞く
@@ -2429,7 +2754,7 @@ function display(s, focus = 1) {
     ["向き", TURNS[s.rotate], choose("画面の向き", "rotate", TURNS, 1)],
     ["解像度", SIZES[s.size], choose("解像度", "size", { fhd: "フル HD（標準）", "4k": "4K（対応する画面だけ）" }, 2)],
     ["文字の大きさ", `${s.zoom}%`, choose("文字の大きさ", "zoom", { 75: "75%", 100: "100%（標準）", 125: "125%", 150: "150%", 200: "200%" }, 3)],
-    ["夜に画面を消す", s.night ? `${s.night[0]} から ${s.night[1]} まで` : "しない", () => dark(s.night, () => again(4))],
+    ["夜に画面を消す", s.night ? ["{0} から {1} まで", ...s.night] : "しない", () => dark(s.night, () => again(4))],
   ]);
   screen("画面", up, menu);
   note("変えた後に映らなくなっても、15 秒で元に戻ります。");
@@ -2441,7 +2766,7 @@ function check(next) {
   const stop = what => async () => { clearInterval(timer); const r = await ask(what); await next(); if (r.error) note(r.error, true); };
   const menu = list([["このままにする", "", stop("keep")], ["元に戻す", "", stop("back")]]);
   screen("見えていますか？", stop("back"), menu);
-  const count = () => note(`${left} 秒で元に戻ります。`);
+  const count = () => note(["{0} 秒で元に戻ります。", left]);
   const timer = setInterval(() => { if (--left > 0) count(); else stop("back")(); }, 1000);
   count();
   menu.firstChild.focus();
@@ -2459,12 +2784,12 @@ function dark(times, up) {
   const toggle = () => { on = !on; save(); };
   const menu = list([["← 戻る", "", up], ["夜に画面を消す", " ", toggle, toggle], ["消す時刻", " ", null, shift(0)], ["つける時刻", " ", null, shift(1)]]);
   const draw = () => {
-    menu.children[1].lastChild.textContent = on ? "◀ する ▶" : "◀ しない ▶";
+    menu.children[1].lastChild.textContent = t(on ? "◀ する ▶" : "◀ しない ▶");
     times.forEach((t, i) => { menu.children[2 + i].lastChild.textContent = `◀ ${t} ▶`; menu.children[2 + i].hidden = !on; });
   };
   draw();
   screen("夜に画面を消す", up, menu);
-  note(`左右で変えます。いまの時刻は ${new Date().toTimeString().slice(0, 5)} です。\n消えている間も、キーを押すと 10 分つきます。`);
+  note(["左右で変えます。いまの時刻は {0} です。\n消えている間も、キーを押すと 10 分つきます。", new Date().toTimeString().slice(0, 5)]);
   menu.children[1].focus();
 }
 
@@ -2478,7 +2803,7 @@ function machine(s, focus = 1) {
     ["電源を切る", "", () => sure("電源を切りますか？", "電源を切る", "", here(3), () => power("poweroff", "電源を切っています…", here(3)))],
     ["ブラウザのデータを消す", "", () => data(here(4))],
     ["出荷時の状態に戻す", "", () => sure("出荷時の状態に戻しますか？", "消して再起動する",
-      "消えるもの: 開くページの URL、登録した Wi-Fi、ページのログイン状態、解像度・文字の大きさ・夜の設定・音量\n残るもの: 名前、画面の向き、public_html の中身\n消したものは、元に戻せません。", here(5),
+      "消えるもの: 開くページの URL、登録した Wi-Fi、ページのログイン状態、解像度・文字の大きさ・夜の設定・音量\n残るもの: 名前、言語、画面の向き、public_html の中身\n消したものは、元に戻せません。", here(5),
       () => power("reset", "消しています…", here(5)))],
   ]);
   screen("本体", up, menu);
@@ -2509,7 +2834,7 @@ async function power(what, title, up) {
 async function update() {
   screen("更新しています…", () => {});
   note("最新版を確かめています");
-  const poll = setInterval(async () => { const r = await ask("step"); last = performance.now(); if (r.step) note(`${r.step}\n電源を切らずにお待ちください。終わると再起動します。`); }, 2000);
+  const poll = setInterval(async () => { const r = await ask("step"); last = performance.now(); if (r.step) note(["{0}\n電源を切らずにお待ちください。終わると再起動します。", r.step]); }, 2000);
   const r = await ask("update");
   clearInterval(poll);
   if (r.error || r.latest) home(r.error || "すでに最新です。", !!r.error, 5); else screen("再起動しています…", () => {});
@@ -2562,7 +2887,7 @@ async function networks() {
   if (r.error) return home(r.error, true);
   const menu = list([
     ["← 戻る", "", up],
-    ...r.networks.map(n => [n.ssid, `${n.used ? "いまここ " : n.saved ? "登録済み " : ""}電波 ${strength(n.signal)}`, () => pick(n)]),
+    ...r.networks.map(n => [n.ssid, [n.used ? "いまここ・電波 {0}" : n.saved ? "登録済み・電波 {0}" : "電波 {0}", strength(n.signal)], () => pick(n)]),
     ["ここにない名前を入れる", "", other],
     ["もう一度探す", "", networks],
   ]);
@@ -2584,10 +2909,10 @@ function pick(n) {
 }
 
 function password(n) {
-  keyboard(`「${n.ssid}」のパスワード`, "", networks, text => {
+  keyboard(["「{0}」のパスワード", n.ssid], "", networks, text => {
     if (n.hidden && !text) return join({ ...n, kind: "open", password: "" });
     if (n.kind === "sae" ? !text : !(text.length >= 8 && text.length <= 63 || /^[0-9a-f]{64}$/i.test(text)))
-      return note(`長さが合いません（${text.length} 文字）。8 文字から 63 文字のはずです。`, true);
+      return note(["長さが合いません（{0} 文字）。8 文字から 63 文字のはずです。", text.length], true);
     join({ ...n, password: text });
   });
   note(n.hidden ? "パスワードがない Wi-Fi なら、空のまま「決定」を押します。" : "打ち間違いに気づけるように、そのまま表示します。");
@@ -2601,17 +2926,17 @@ function other() {
 }
 
 async function join(n) {
-  screen(`「${n.ssid}」につないでいます…`, () => {});
+  screen(["「{0}」につないでいます…", n.ssid], () => {});
   note("数分かかることがあります。つながらなければ、元の Wi-Fi に戻します。");
   const r = await ask("join", { ssid: n.ssid, kind: n.kind, password: n.password, hidden: !!n.hidden });
-  if (r.ok) return home(`「${n.ssid}」につながりました。次からは自動でつながります。`, false, 0);
+  if (r.ok) return home(["「{0}」につながりました。次からは自動でつながります。", n.ssid], false, 0);
   const menu = list([
     ["← 戻る", "", networks],
     n.kind !== "open" && ["パスワードを入れ直す", "", () => password(n)],
     ["もう一度つなぐ", "", () => join(n)],
   ]);
   screen("つながりませんでした", networks, menu);
-  note(r.error || "パスワードと電波を確かめてください。" + (r.back ? "元の Wi-Fi に戻しました。" : ""), true);
+  note(r.error || (r.back ? "パスワードと電波を確かめてください。元の Wi-Fi に戻しました。" : "パスワードと電波を確かめてください。"), true);
   menu.children[1].focus();
 }
 
@@ -2694,7 +3019,7 @@ addEventListener("pointerdown", () => last = performance.now());
 
 // 5 分さわらなければ、元の画面に戻る
 setInterval(() => { if (performance.now() - last > 300000) close(); }, 5000);
-const ready = setInterval(() => { if (window.kiosk) { clearInterval(ready); home(); } }, 50);
+const ready = setInterval(() => { if (window.kiosk) { clearInterval(ready); ask("speak").then(r => { if (!r.error) speak(r); home(); }); } }, 50);
 </script>
 EOF
 

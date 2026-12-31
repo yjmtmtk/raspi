@@ -35,7 +35,7 @@ ask() {
 quote() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
 
 main() {
-  URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY=JP NAME="" PAGES=""
+  URL="" ROTATE=0 SSID="" WIFI_PASSWORD="" COUNTRY=JP NAME="" PAGES="" LANGUAGE=0
   local card size pages=0 new="" custom="" key="" remote="" pub again tmp zone
 
   tmp=$(mktemp -d)
@@ -62,6 +62,7 @@ main() {
       echo "  URL:    なし (microSD の public_html の中のページ)"
     fi
     echo "  向き:   $ROTATE"
+    echo "  言語:   $(language)"
     [ -n "$custom" ] || echo "  Wi-Fi:  ${SSID:-使わない (有線 LAN)}"
     ask again "この設定で書きますか? (Enter = はい / n = 変える)"
     case "$again" in n | N | no) questions "$custom" ;; esac
@@ -89,7 +90,7 @@ main() {
   fi
   write_vendor >"$tmp/vendor-data"
   write_firstboot >"$tmp/firstboot.sh"
-  printf '%s\n' "$ROTATE" "$URL" "$([ -n "$custom" ] && echo - || echo "$COUNTRY")" "$pages" >"$tmp/settings"
+  printf '%s\n' "$ROTATE" "$URL" "$([ -n "$custom" ] && echo - || echo "$COUNTRY")" "$pages" "$(language)" >"$tmp/settings"
 
   echo
   echo "microSD に書いています..."
@@ -201,11 +202,45 @@ choose_pages() {
 
 questions() {
   echo
+  choose_language
   ask URL "表示する URL (microSD の public_html に置いたページを開くなら -)" "${URL:--}"
   [ "$URL" != - ] || URL=""
   ask ROTATE "画面の向き (横 = 0 / 縦 = 90 / 縦で上下が逆 = 270)" "$ROTATE"
   [ -z "$1" ] || return 0
   choose_wifi
+}
+
+# 設定ページや使い方のページの言語。導入した後も、設定ページで変えられる
+choose_language() {
+  local typed
+  echo "ラズパイの画面の言語:  1 日本語  2 English  3 한국어  4 简体中文  5 繁體中文"
+  while :; do
+    ask typed "言語の番号 (Enter か 0 = このパソコンと同じ)" ""
+    [[ ! ${typed:-0} =~ ^[0-5]$ ]] || break
+    echo "0 から 5 までの数字を入れてください。"
+  done
+  LANGUAGE=${typed:-0}
+}
+
+language() {
+  local system=${LANG:-}
+  case "$LANGUAGE" in
+    1) echo ja ;;
+    2) echo en ;;
+    3) echo ko ;;
+    4) echo zh-Hans ;;
+    5) echo zh-Hant ;;
+    *)
+      [ "$(uname)" != Darwin ] || system=$(defaults read -g AppleLanguages 2>/dev/null | sed -n 's/^ *"\{0,1\}\([A-Za-z_-]*\).*/\1/p' | sed '/^$/d' | head -n 1)
+      case "$system" in
+        ja*) echo ja ;;
+        ko*) echo ko ;;
+        zh-Hant* | zh[-_]TW* | zh[-_]HK* | zh[-_]MO*) echo zh-Hant ;;
+        zh*) echo zh-Hans ;;
+        *) echo en ;;
+      esac
+      ;;
+  esac
 }
 
 choose_wifi() {
@@ -275,6 +310,7 @@ load() {
       WIFI_PASSWORD) WIFI_PASSWORD=$value ;;
       COUNTRY) COUNTRY=$value ;;
       PAGES) PAGES=$value ;;
+      LANGUAGE) LANGUAGE=$value ;;
     esac
   done <"$SAVED"
 }
@@ -282,7 +318,7 @@ load() {
 # 本人だけが読めるファイルに覚える (umask 077)
 save() {
   mkdir -p "$(dirname "$SAVED")"
-  printf '%s\n' "URL=$URL" "ROTATE=$ROTATE" "SSID=$SSID" "WIFI_PASSWORD=$WIFI_PASSWORD" "COUNTRY=$COUNTRY" "PAGES=$PAGES" >"$SAVED"
+  printf '%s\n' "URL=$URL" "ROTATE=$ROTATE" "SSID=$SSID" "WIFI_PASSWORD=$WIFI_PASSWORD" "COUNTRY=$COUNTRY" "PAGES=$PAGES" "LANGUAGE=$LANGUAGE" >"$SAVED"
 }
 
 # SSH はパスワードを使わず、この Mac の鍵で入る
@@ -499,7 +535,7 @@ install() {
     elif [[ $line =~ ^(Get:|Unpacking|Setting\ up) ]]; then
       printf '\r\033[K  %s' "${line:0:70}"
     fi
-  done < <(runuser -u "$user" -- env HOME="$home" USER="$user" LOGNAME="$user" KIOSK_FIRSTBOOT=1 \
+  done < <(runuser -u "$user" -- env HOME="$home" USER="$user" LOGNAME="$user" KIOSK_FIRSTBOOT=1 KIOSK_LANG="$lang" \
     bash -c 'exec 2>&1 </dev/null; cd && curl -fsSLO "$1" && bash setup.sh "${@:2}"; echo "exit=$?"' _ "$SETUP" "$rotate" "$url")
   rm -f $SUDOERS
   rc=$(sed -n 's/^exit=//p' /run/kiosk-setup.out | tail -n 1)
@@ -511,7 +547,7 @@ install() {
 
 run() {
   local try
-  { read -r rotate; read -r url; read -r country; read -r pages; } <$DIR/settings
+  { read -r rotate; read -r url; read -r country; read -r pages; read -r lang; } <$DIR/settings
   user=$(getent passwd 1000 | cut -d: -f1)
   setfont Uni2-Terminus32x16 2>/dev/null
   screen "Starting..."
