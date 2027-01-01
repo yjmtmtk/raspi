@@ -187,7 +187,7 @@ new ResizeObserver(() => S && size()).observe($("room"));
 return {
   // make-sd.sh の答えを受け取って、電源を入れる。done なら、できあがったところから
   turnOn(answers, done) {
-    S = { url: "", rotate: "0", ssid: "", ssh: "y", pages: 0, lang: "ja", ...answers, urls: [], api: false, night: null, size: "fhd", level: 100, muted: false, updated: false };
+    S = { url: "", rotate: "0", ssid: "", ssh: "y", pages: 0, lang: "ja", ...answers, urls: [], api: false, night: null, size: "fhd", level: 100, muted: false, sound: null, updated: false };
     go(done ? "page" : "on");
   },
 };

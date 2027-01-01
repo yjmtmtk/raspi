@@ -2113,6 +2113,16 @@ WORDS = {
     "選ぶ": ["Choose", "선택", "选择", "選擇"],
     "開くページ": ["Page to show", "표시할 페이지", "显示的页面", "顯示的頁面"],
     "音量": ["Volume", "음량", "音量", "音量"],
+    "音の出力先": ["Sound output", "소리 출력", "声音输出", "聲音輸出"],
+    "自動": ["Automatic", "자동", "自动", "自動"],
+    "テレビ（HDMI）": ["TV (HDMI)", "TV (HDMI)", "电视（HDMI）", "電視（HDMI）"],
+    "イヤホン端子": ["Headphone jack", "이어폰 단자", "耳机接口", "耳機插孔"],
+    "いまは「{0}」から出ます。": ["Sound is coming from {0}.", "지금은 '{0}'에서 소리가 납니다.", "现在从“{0}”输出声音。", "現在從「{0}」輸出聲音。"],
+    "選んだ機器がつながっていないので、いまは「{0}」から出ます。\nつなぐと、選んだ機器に戻ります。": [
+        "The device you chose is not connected, so sound is coming from {0}.\nIt switches back when you connect the device.",
+        "선택한 기기가 연결되어 있지 않아 지금은 '{0}'에서 소리가 납니다.\n기기를 연결하면 다시 그 기기로 바뀝니다.",
+        "所选设备未连接，现在从“{0}”输出声音。\n连接后会切换回所选设备。", "所選裝置未連線，現在從「{0}」輸出聲音。\n連線後會切換回所選裝置。"],
+    "音の出力先がありません": ["There is no audio output", "소리 출력 장치가 없습니다", "没有音频输出", "沒有音訊輸出"],
     "使えません": ["Not available", "사용할 수 없음", "不可用", "無法使用"],
     "◀ 消音中 {0}% ▶": ["◀ Muted {0}% ▶", "◀ 음소거 {0}% ▶", "◀ 静音 {0}% ▶", "◀ 靜音 {0}% ▶"],
     "画面": ["Display", "화면", "屏幕", "螢幕"],
@@ -2209,11 +2219,11 @@ WORDS = {
     "出荷時の状態に戻す": ["Factory reset", "공장 초기화", "恢复出厂设置", "恢復原廠設定"],
     "出荷時の状態に戻しますか？": ["Factory reset?", "공장 초기화할까요?", "要恢复出厂设置吗？", "要恢復原廠設定嗎？"],
     "消して再起動する": ["Erase and restart", "삭제하고 다시 시작", "清除并重启", "清除並重新啟動"],
-    "消えるもの: 開くページの URL、登録した Wi-Fi、ページのログイン状態、解像度・夜の設定・音量\n残るもの: 名前、言語、画面の向き、public_html の中身\n消したものは、元に戻せません。": [
-        "Removed: page URLs, saved Wi-Fi, logins, resolution, night setting, volume\nKept: name, language, orientation, files in public_html\nThis cannot be undone.",
-        "삭제: 페이지 URL, 저장한 Wi-Fi, 로그인 상태, 해상도·글자 크기·야간 설정·음량\n유지: 이름, 언어, 화면 방향, public_html의 내용\n삭제한 내용은 되돌릴 수 없습니다.",
-        "清除：页面 URL、已保存的 Wi-Fi、登录状态、分辨率、文字大小、夜间设置、音量\n保留：名称、语言、屏幕方向、public_html 的内容\n清除后无法恢复。",
-        "清除：頁面 URL、已儲存的 Wi-Fi、登入狀態、解析度、文字大小、夜間設定、音量\n保留：名稱、語言、螢幕方向、public_html 的內容\n清除後無法復原。"],
+    "消えるもの: 開くページの URL、登録した Wi-Fi、ページのログイン状態、解像度・夜の設定・音の設定\n残るもの: 名前、言語、画面の向き、public_html の中身\n消したものは、元に戻せません。": [
+        "Removed: page URLs, saved Wi-Fi, logins, resolution, night setting, sound settings\nKept: name, language, orientation, files in public_html\nThis cannot be undone.",
+        "삭제: 페이지 URL, 저장한 Wi-Fi, 로그인 상태, 해상도·야간 설정·소리 설정\n유지: 이름, 언어, 화면 방향, public_html의 내용\n삭제한 내용은 되돌릴 수 없습니다.",
+        "清除：页面 URL、已保存的 Wi-Fi、登录状态、分辨率、夜间设置、声音设置\n保留：名称、语言、屏幕方向、public_html 的内容\n清除后无法恢复。",
+        "清除：頁面 URL、已儲存的 Wi-Fi、登入狀態、解析度、夜間設定、聲音設定\n保留：名稱、語言、螢幕方向、public_html 的內容\n清除後無法復原。"],
     "消しています…": ["Erasing…", "삭제하는 중…", "正在清除…", "正在清除…"],
     "更新しています…": ["Updating…", "업데이트하는 중…", "正在更新…", "正在更新…"],
     "最新版を確かめています": ["Checking for the latest version", "최신 버전을 확인하는 중", "正在检查最新版本", "正在檢查最新版本"],
@@ -2855,6 +2865,55 @@ def volume(way=""):
     return {"level": round(float(words[1]) * 100) if len(words) > 1 else None, "muted": len(words) > 2}
 
 
+CHOSEN = "default.configured.audio.sink"  # 選んだ出力先。WirePlumber が microSD に書き残し、つながっていれば必ず使う
+
+
+def sound():
+    """音の出力先の一覧と、選んだもの (自動なら None)、いま音が出るもの"""
+    try:
+        things = json.loads(run("pw-dump").stdout)
+    except ValueError:  # 音の仕組みが動いていない
+        things = []
+    devices = {thing["id"]: thing["info"]["props"] for thing in things if thing["type"].endswith(":Device")}
+    outputs, chosen = {}, {}
+    for thing in things:
+        if thing["type"].endswith(":Metadata") and thing["props"].get("metadata.name") == "default":
+            chosen = {one["key"]: one["value"].get("name") for one in thing["metadata"] if one["key"].endswith("audio.sink")}
+        props = (thing.get("info") or {}).get("props") or {}
+        name = props.get("node.name")
+        # auto_null は、1 つもないときに WirePlumber が置く、鳴らない出力先
+        if not thing["type"].endswith(":Node") or props.get("media.class") != "Audio/Sink" or name == "auto_null":
+            continue
+        if "hdmi" in name and "usb" not in name:
+            label = "テレビ（HDMI）"
+        elif "bcm2835" in name or "mailbox" in name:
+            label = "イヤホン端子"  # Pi 4 まで
+        else:
+            label = devices.get(props.get("device.id"), {}).get("device.description") or props.get("node.description") or name
+        outputs[name] = {"id": thing["id"], "name": name, "label": label}
+    found = [outputs[name] for name in sorted(outputs)]
+    labels = [one["label"] for one in found]
+    for i, one in enumerate(found):  # 同じ名前が並ぶときは、番号で見分ける
+        if labels.count(labels[i]) > 1:
+            one["label"] = ["{0} {1}", labels[i], labels[:i + 1].count(labels[i])]
+    return {"outputs": found, "chosen": chosen.get(CHOSEN), "now": outputs.get(chosen.get("default.audio.sink"))}
+
+
+def set_sound(name):
+    """音の出力先を選ぶ。空なら自動に戻す"""
+    # 前に選んだものも WirePlumber は覚えていて、次の候補にする。外れている間は自動になるように、先に忘れさせる
+    run("pw-metadata", "-d", "0", CHOSEN)
+    if name:
+        run("pw-metadata", "0", CHOSEN, json.dumps({"name": name}), "Spa:String:JSON")
+    for _ in range(10):  # 切り替わるのを待つ
+        time.sleep(0.2)
+        now = sound()
+        if now["now"] and now["chosen"] == (name or None) and name in ("", now["now"]["name"]):
+            run("wpctl", "set-mute", str(now["now"]["id"]), "0")  # 前に消音したままの機器でも、選べば聞こえる
+            return now
+    return {"error": "変えられませんでした"}
+
+
 def network():
     """いまのつながり方"""
     for row in run("nmcli", "-t", "-e", "no", "-f", "IN-USE,SIGNAL,SSID", "device", "wifi", "list", "--rescan", "no").stdout.splitlines():
@@ -2906,6 +2965,7 @@ def status():
         "api": browser.allowed(),
         "urls": run("sudo", "-n", f"{LIB}/system", "urls").stdout.splitlines(),
         "volume": volume(),
+        "sound": sound(),
         "rotate": rotation(),
         "size": screen_choice(),
         "night": night(),
@@ -3050,6 +3110,7 @@ def reset():
             return result
     for path in (NIGHT, Path.home() / ".config/kiosk-screen", browser.API):
         path.unlink(missing_ok=True)
+    set_sound("")
     run("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "1.0")
     time.sleep(2)  # WirePlumber が音量を書き残すのを待つ
     os.sync()
@@ -3066,6 +3127,7 @@ ACTIONS = {
     "lang": set_lang,
     "status": status,
     "volume": volume,
+    "sound": set_sound,
     "networks": lambda: wifi("list"),
     "join": lambda want: wifi("join", want, 400),
     "url": set_url,
@@ -3334,6 +3396,7 @@ async function home(message = "", bad, focus = 1) {
     ["Wi-Fi", "選ぶ", networks],
     ["開くページ", s.site, () => site(s)],
     ["音量", s.volume ? level(s.volume) : "", null, change],
+    ["音の出力先", output(s.sound), () => outputs(s.sound)],
     ["画面", ["{0}・{1}", TURNS[s.rotate], SIZES[s.size]], () => display(s)],
     ["本体", "更新・再起動・電源・データ", () => machine(s)],
     ["言語 / Language", LANGS[document.documentElement.lang], languages],
@@ -3343,6 +3406,24 @@ async function home(message = "", bad, focus = 1) {
   screen("設定", close, menu, info);
   note(message || "矢印で選び、決定で開きます。「戻る」で 1 つ前に戻ります。", bad);
   menu.children[focus].focus();
+}
+
+const output = s => !s?.now ? "使えません" : s.now.name === s.chosen ? s.now.label : ["{0}・{1}", "自動", s.now.label];
+
+// 音の出力先。マイクのイヤホン端子のような、聞こえないものが自動で選ばれたときに変える
+function outputs(s, error) {
+  const up = () => home("", false, 4);
+  const choose = name => async () => {
+    const r = await ask("sound", name);
+    if (r.error) outputs((await ask("status")).sound, r.error); else outputs(r);
+  };
+  const rows = [{ name: null, label: "自動" }, ...(s?.outputs || [])];
+  const menu = list([["← 戻る", "", up], ...rows.map(o => [o.label, o.name === s?.chosen ? "いまここ" : "", choose(o.name || "")])]);
+  screen("音の出力先", up, menu);
+  const lost = s?.chosen && !rows.some(o => o.name === s.chosen);
+  note(error || (!s?.now ? "音の出力先がありません" : lost ? ["選んだ機器がつながっていないので、いまは「{0}」から出ます。\nつなぐと、選んだ機器に戻ります。", s.now.label]
+    : ["いまは「{0}」から出ます。", s.now.label]), !!error);
+  menu.children[1 + Math.max(0, rows.findIndex(o => o.name === s?.chosen))].focus();
 }
 
 const STATES = { good: "良好", weak: "Wi-Fi の電波が弱い", unstable: "ルーターとの間が不安定", busy: "この端末の通信で混んでいる",
@@ -3363,13 +3444,13 @@ async function watch(health, speed) {
 const LANGS = { ja: "日本語", en: "English", ko: "한국어", "zh-Hans": "简体中文", "zh-Hant": "繁體中文" };
 
 function languages() {
-  const up = () => home("", false, 6);
+  const up = () => home("", false, 7);
   const now = document.documentElement.lang;
   const menu = list([["← 戻る", "", up], ...Object.entries(LANGS).map(([lang, name]) => [name, lang === now ? "いまここ" : "", async () => {
     const r = await ask("lang", lang);
     if (r.error) return note(r.error, true);
     speak(r);
-    home(r.here ? "言語を変えました。" : "言語を変えました。表示しているサイトには、次に開いたときから伝わります。", false, 6);
+    home(r.here ? "言語を変えました。" : "言語を変えました。表示しているサイトには、次に開いたときから伝わります。", false, 7);
   }])]);
   screen("言語 / Language", up, menu);
   menu.children[1 + Object.keys(LANGS).indexOf(now)].focus();
@@ -3377,7 +3458,7 @@ function languages() {
 
 // 画面の設定。変えた後は、見えているかを聞く
 function display(s, focus = 1) {
-  const up = () => home("", false, 4);
+  const up = () => home("", false, 5);
   const again = async at => display(await ask("status"), at);
   const choose = (title, kind, choices, at) => () => {
     const from = () => display(s, at);
@@ -3430,7 +3511,7 @@ function dark(times, up) {
 }
 
 function machine(s, focus = 1) {
-  const up = () => home("", false, 5);
+  const up = () => home("", false, 6);
   const here = at => () => machine(s, at);
   const menu = list([
     ["← 戻る", "", up],
@@ -3439,7 +3520,7 @@ function machine(s, focus = 1) {
     ["電源を切る", "", () => sure("電源を切りますか？", "電源を切る", "", here(3), () => power("poweroff", "電源を切っています…", here(3)))],
     ["ブラウザのデータを消す", "", () => data(here(4))],
     ["出荷時の状態に戻す", "", () => sure("出荷時の状態に戻しますか？", "消して再起動する",
-      "消えるもの: 開くページの URL、登録した Wi-Fi、ページのログイン状態、解像度・夜の設定・音量\n残るもの: 名前、言語、画面の向き、public_html の中身\n消したものは、元に戻せません。", here(5),
+      "消えるもの: 開くページの URL、登録した Wi-Fi、ページのログイン状態、解像度・夜の設定・音の設定\n残るもの: 名前、言語、画面の向き、public_html の中身\n消したものは、元に戻せません。", here(5),
       () => power("reset", "消しています…", here(5)))],
   ]);
   screen("本体", up, menu);
@@ -3473,7 +3554,7 @@ async function update() {
   const poll = setInterval(async () => { const r = await ask("step"); last = performance.now(); if (r.step) note(["{0}\n電源を切らずにお待ちください。終わると再起動します。", r.step]); }, 2000);
   const r = await ask("update");
   clearInterval(poll);
-  if (r.error || r.latest) home(r.error || "すでに最新です。", !!r.error, 5); else screen("再起動しています…", () => {});
+  if (r.error || r.latest) home(r.error || "すでに最新です。", !!r.error, 6); else screen("再起動しています…", () => {});
 }
 
 function sure(title, yes, text, no, act) {
