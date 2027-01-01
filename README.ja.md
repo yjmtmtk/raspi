@@ -258,6 +258,7 @@ await fetch("/api/screen", {
 | --- | --- |
 | `/api/info` | `name` 端末の名前、`model` 機種、`language` 画面の言語、`temperature` 温度 (℃)、`uptime` 起動してからの秒数、`storage` 空きと全体 (バイト) |
 | `/api/network` | `connected` つながっているか、`type` `"wifi"` か `"wired"`、`signal` 電波 (%)、`ssid` Wi-Fi の名前、`ip` アドレス |
+| `/api/connection` | つながりの調子と、悪いときの理由。[下](#つながりの調子を見る)で説明します |
 | `/api/files` | `files` `public_html` の中の一覧。`name`、`folder`、`url`、`type`、`size`、`modified`。中のフォルダーは `/api/files?path=フォルダー名` |
 | `/api/screen` | `on` 画面がついているか、`width`、`height` |
 | `/api/volume` | `level` 音量 (0〜100)、`muted` 消音中か |
@@ -286,6 +287,37 @@ await fetch("/api/screen", {
   setInterval(next, 10000);
 </script>
 ```
+
+### つながりの調子を見る
+
+`/api/connection` は、ルーターとインターネットまでの往復時間を測り、いまの調子を `state` で返します。「映像が粗い」「ページが遅い」ときに、どこが悪いのかを画面に出せます。
+
+```js
+setInterval(async () => {
+  const { state } = await (await fetch("/api/connection")).json();
+  document.body.classList.toggle("trouble", !["good", "measuring"].includes(state));
+}, 2000);
+```
+
+| `state` | 意味 |
+| --- | --- |
+| `good` | 問題なし |
+| `weak` | Wi-Fi の電波が弱い。ルーターに近づけるか、有線にします |
+| `unstable` | 電波は足りているのに、ルーターまでの時間がゆれている。まわりの電波との取り合いなどが考えられます |
+| `busy` | この端末の通信が多く、詰まっている |
+| `internet` | ルーターまでは正常で、その先が遅いか、つながらない |
+| `offline` | ネットワークにつながっていない |
+| `measuring` | 測り始めたところ。5 秒ほどで決まります |
+
+| そのほか | 中身 |
+| --- | --- |
+| `router`、`internet` | 直近 20 秒の往復時間。`latency` 真ん中の値 (ミリ秒)、`worst` いちばん遅い値、`loss` 返事がなかった割合 (%)。返事をしない相手なら `null` |
+| `wifi` | `strength` 電波の強さ (dBm。0 に近いほど強い)、`send` と `receive` リンク速度 (Mbps)。有線なら `null` |
+| `traffic` | この端末の `send` 送信と `receive` 受信の量 (kbps) |
+
+- 測るのは、聞かれている間だけです。60 秒聞かれなければ止まります。`state` を見続けるときは、数秒おきに呼んでください
+- 測るために、ルーターと `1.1.1.1` へ小さな通信 (ping) を 1 秒に合わせて 7 回ほど送ります
+- `state` は目安です。ほかの数字と合わせて見てください
 
 ### インターネットのサイトから使う
 
