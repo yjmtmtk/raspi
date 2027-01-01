@@ -357,7 +357,10 @@ kiosk rotate 90     # 0 = landscape / 90 = portrait / 180 = landscape upside dow
 kiosk update
 ```
 
-Downloads the latest version, installs it, and restarts. The URL, rotation, resolution, and what pages saved on the device, such as logins, are kept. If you already have the latest version, nothing happens. `kiosk update check` only tells you whether there is a new version.
+Downloads the latest version, installs it, and restarts. The URL, rotation, resolution, and what pages saved on the device, such as logins, are kept. `kiosk update check` only tells you whether there is a new version.
+
+- Chromium, the browser, is updated too when there is a new version. If both are up to date, nothing happens
+- Nothing is updated automatically. Chromium updates include security fixes, so update now and then if the device opens sites on the internet. **Update** on the [settings page](#settings-on-the-tv) shows whether there is a new version
 
 ## Copy to more devices
 

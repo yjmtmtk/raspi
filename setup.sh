@@ -458,9 +458,40 @@ usage() {
   printf 'kiosk %-12s' 'screen'
   m "画面の細かさを見る、変える (kiosk screen 4k / fhd)" "Show or change the resolution (kiosk screen 4k / fhd)" "해상도 보기, 바꾸기 (kiosk screen 4k / fhd)" "查看或更改分辨率（kiosk screen 4k / fhd）" "查看或變更解析度（kiosk screen 4k / fhd）"
   printf 'kiosk %-12s' 'update'
-  m "最新版に更新する。URL や向きはそのまま (kiosk update check は、新しい版があるかを見るだけ)" "Update to the latest version. Keeps the URL and rotation (kiosk update check only looks for a new version)" "최신 버전으로 업데이트. URL과 방향은 그대로 (kiosk update check는 새 버전이 있는지만 확인)" "更新到最新版本。URL 和方向保持不变（kiosk update check 只检查是否有新版本）" "更新到最新版本。URL 和方向維持不變（kiosk update check 只檢查是否有新版本）"
+  m "キオスクと Chromium を最新版に更新する。URL や向きはそのまま (kiosk update check は、新しい版があるかを見るだけ)" "Update the kiosk and Chromium to the latest version. Keeps the URL and rotation (kiosk update check only looks for a new version)" "키오스크와 Chromium을 최신 버전으로 업데이트. URL과 방향은 그대로 (kiosk update check는 새 버전이 있는지만 확인)" "将信息亭和 Chromium 更新到最新版本。URL 和方向保持不变（kiosk update check 只检查是否有新版本）" "將資訊站和 Chromium 更新到最新版本。URL 和方向維持不變（kiosk update check 只檢查是否有新版本）"
   printf 'kiosk %-12s' 'undo'
   m "キオスクにする前の状態に戻す" "Go back to how it was before the kiosk" "키오스크 설치 전 상태로 되돌리기" "恢复到安装信息亭之前的状态" "恢復到安裝資訊站之前的狀態"
+}
+
+# Chromium の新しい版があれば、newer に入れる。確かめられなければ失敗を返す
+# sudo が要らないよう、一覧は自分の場所に取る。メモリの上なので、電源を切ると消える
+find_chromium() {
+  local lists=${XDG_RUNTIME_DIR:-$tmp}/kiosk-apt source options now found
+  options=(-o "Dir::State::Lists=$lists" -o "Dir::Cache=$lists/cache" -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= -o Debug::NoLocking=1)
+  # Chromium を配っている所だけを見る。Debian の一覧は大きく、時間がかかる
+  for source in /etc/apt/sources.list.d/raspi.{sources,list}; do
+    [ ! -e "$source" ] || { options+=(-o "Dir::Etc::SourceList=$source" -o Dir::Etc::SourceParts=-); break; }
+  done
+  mkdir -p "$lists/partial" "$lists/cache/archives/partial" &&
+    apt-get "${options[@]}" -qq -o Acquire::Languages=none -o APT::Update::Error-Mode=any update >/dev/null 2>&1 || return 1
+  now=$(dpkg-query -W -f '${Version}' chromium 2>/dev/null) || return 1
+  found=$(LC_ALL=C apt-cache "${options[@]}" policy chromium | sed -n 's/^ *Candidate: //p')
+  newer=
+  ! dpkg --compare-versions "$found" gt "$now" || { newer=${found#*:}; newer=${newer%%-*}; }
+}
+
+update_chromium() {
+  printf '\n== [1/1] %s\n' "$(m "Chromium を $newer に更新" "Updating Chromium to $newer" "Chromium을 $newer 버전으로 업데이트" "将 Chromium 更新到 $newer" "將 Chromium 更新到 $newer")"
+  sudo dpkg --configure -a
+  if ! sudo apt-get update || ! sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade \
+    -o DPkg::Lock::Timeout=300 -o APT::Keep-Downloaded-Packages=false chromium; then
+    m "Chromium を更新できませんでした。ネットワークと SD カードの空きを確かめてください。" "Could not update Chromium. Check the network and the free space on the microSD." "Chromium을 업데이트하지 못했습니다. 네트워크와 microSD 여유 공간을 확인하세요." "无法更新 Chromium。请检查网络和 microSD 可用空间。" "無法更新 Chromium。請檢查網路和 microSD 可用空間。" >&2
+    exit 1
+  fi
+  sync
+  m "5秒後に再起動します (やめるときは Ctrl+C。新しい Chromium は次の起動から使います)" "Restarting in 5 seconds (Ctrl+C to cancel. The new Chromium is used from the next start)" "5초 후 다시 시작합니다 (취소: Ctrl+C. 새 Chromium은 다음 시작부터 사용합니다)" "5 秒后重启（按 Ctrl+C 取消。下次启动时使用新的 Chromium）" "5 秒後重新啟動（按 Ctrl+C 取消。下次啟動時使用新的 Chromium）"
+  sleep 5
+  sudo reboot
 }
 
 update() {
@@ -472,6 +503,17 @@ update() {
     exit 1
   fi
   if cmp -s "$tmp/latest.sh" "$LIB/setup.sh"; then
+    # キオスクが新しくなるときは、setup.sh が Chromium も新しくする。ここでは Chromium だけが古いときを見る
+    if ! find_chromium; then
+      m "Chromium の新しい版があるかを確かめられませんでした。ネットワークを確かめてください。何も変えていません。" "Could not check for a new version of Chromium. Check the network. Nothing was changed." "Chromium의 새 버전이 있는지 확인하지 못했습니다. 네트워크를 확인하세요. 아무것도 바꾸지 않았습니다." "无法检查 Chromium 是否有新版本。请检查网络。没有做任何更改。" "無法檢查 Chromium 是否有新版本。請檢查網路。沒有做任何變更。" >&2
+      exit 1
+    elif [ -n "$newer" ] && [ "${1:-}" = check ]; then
+      m "Chromium の新しい版があります ($newer)。" "A new version of Chromium is available ($newer)." "Chromium의 새 버전이 있습니다 ($newer)." "Chromium 有新版本（$newer）。" "Chromium 有新版本（$newer）。"
+      exit 0
+    elif [ -n "$newer" ]; then
+      update_chromium
+      exit 0
+    fi
     m "すでに最新です。" "Already up to date." "이미 최신 버전입니다." "已经是最新版本。" "已經是最新版本。"
     exit 0
   elif [ "${1:-}" = check ]; then
@@ -2161,9 +2203,9 @@ WORDS = {
     "最新版に更新する": ["Update to the latest version", "최신 버전으로 업데이트", "更新到最新版本", "更新到最新版本"],
     "最新版に更新しますか？": ["Update to the latest version?", "최신 버전으로 업데이트할까요?", "要更新到最新版本吗？", "要更新到最新版本嗎？"],
     "更新する": ["Update", "업데이트", "更新", "更新"],
-    "数分かかり、終わると自動で再起動します。URL や Wi-Fi はそのままです。": [
-        "This takes a few minutes and restarts at the end. The URL and Wi-Fi are kept.", "몇 분 걸리며, 끝나면 자동으로 다시 시작합니다. URL과 Wi-Fi는 그대로입니다.",
-        "需要几分钟，完成后自动重启。URL 和 Wi-Fi 保持不变。", "需要幾分鐘，完成後自動重新啟動。URL 和 Wi-Fi 維持不變。"],
+    "キオスクと Chromium を新しくします。数分かかり、終わると自動で再起動します。URL や Wi-Fi はそのままです。": [
+        "Updates the kiosk and Chromium. This takes a few minutes and restarts at the end. The URL and Wi-Fi are kept.", "키오스크와 Chromium을 업데이트합니다. 몇 분 걸리며, 끝나면 자동으로 다시 시작합니다. URL과 Wi-Fi는 그대로입니다.",
+        "更新信息亭和 Chromium。需要几分钟，完成后自动重启。URL 和 Wi-Fi 保持不变。", "更新資訊站和 Chromium。需要幾分鐘，完成後自動重新啟動。URL 和 Wi-Fi 維持不變。"],
     "再起動する": ["Restart", "다시 시작", "重启", "重新啟動"],
     "再起動しますか？": ["Restart?", "다시 시작할까요?", "要重启吗？", "要重新啟動嗎？"],
     "再起動しています…": ["Restarting…", "다시 시작하는 중…", "正在重启…", "正在重新啟動…"],
@@ -2877,7 +2919,7 @@ def status():
     disk = shutil.disk_usage("/")
     pages = shutil.disk_usage("/srv/public_html") if os.path.ismount("/srv/public_html") else None
     installed = time.localtime(os.path.getmtime(f"{LIB}/setup.sh"))
-    chromium = run("dpkg-query", "-W", "-f", "${Version}", "chromium").stdout.split(".")[0]
+    chromium = run("dpkg-query", "-W", "-f", "${source:Upstream-Version}", "chromium").stdout
     return {
         # 招待リンクのような秘密を含むことがあるので、サイトの名前だけを出す
         "site": "microSD の中のページ" if url == browser.LOCAL else urlsplit(url).hostname or "file",
@@ -3414,7 +3456,7 @@ function machine(s, focus = 1) {
   const here = at => () => machine(s, at);
   const menu = list([
     ["← 戻る", "", up],
-    ["最新版に更新する", newest || "", () => sure("最新版に更新しますか？", "更新する", "数分かかり、終わると自動で再起動します。URL や Wi-Fi はそのままです。", here(1), update)],
+    ["最新版に更新する", newest || "", () => sure("最新版に更新しますか？", "更新する", "キオスクと Chromium を新しくします。数分かかり、終わると自動で再起動します。URL や Wi-Fi はそのままです。", here(1), update)],
     ["再起動する", "", () => sure("再起動しますか？", "再起動する", "", here(2), () => power("reboot", "再起動しています…", here(2)))],
     ["電源を切る", "", () => sure("電源を切りますか？", "電源を切る", "", here(3), () => power("poweroff", "電源を切っています…", here(3)))],
     ["ブラウザのデータを消す", "", () => data(here(4))],
