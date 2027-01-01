@@ -546,6 +546,7 @@ write_browser() {
 #!/usr/bin/python3 -I
 """指定 URL を Chromium の全画面で開き、落ちたり固まったりしたら開き直す (Sway の中で動く)"""
 
+import contextlib
 import errno
 import fcntl
 import functools
@@ -561,6 +562,7 @@ import select
 import shutil
 import signal
 import socket
+import sqlite3
 import ssl
 import statistics
 import subprocess
@@ -591,6 +593,8 @@ PROFILE = CONFIG / "kiosk-chromium"
 CLEAR = CONFIG / "kiosk-clear"  # 設定ページが置く。次に開く前に、ブラウザのデータを消す (all は全部、cache はキャッシュだけ)
 API = CONFIG / "kiosk-api"  # 設定ページで、開いたサイトに API を許可すると置く。中身は all (前の版ではサイトの名前)
 SCREEN = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "kiosk-screen-asked"  # API で頼まれた画面の on / off。settings が見る
+DATA_ASKED = SCREEN.with_name("kiosk-data-asked")  # 設定ページからの、サイトごとのデータを調べる・消す頼みごと。返事は DATA_ANSWER に書く
+DATA_ANSWER = SCREEN.with_name("kiosk-data")
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / PROFILE.name  # Chromium がキャッシュを置く場所
 
 NETWORK_WAIT = 60  # 起動時にネットワークを待つ上限 (秒)
@@ -1572,6 +1576,120 @@ class Browser:
         os.close(self.rx)
 
 
+class Peek:
+    """画面に出ないページ。サイトのデータを調べるのに使う"""
+
+    def __init__(self, browser):
+        self.browser = browser
+        self.target = browser.call("Target.createTarget", {"url": "about:blank", "hidden": True, "background": True})["result"]["targetId"]
+        self.session = browser.call("Target.attachToTarget", {"targetId": self.target, "flatten": True})["result"]["sessionId"]
+        self.call("Fetch.enable")
+        self.call("Network.enable")
+        self.call("Network.setBypassServiceWorker", {"bypass": True})
+
+    def call(self, method, params=None):
+        return (self.browser.call(method, params, self.session) or {}).get("result", {})
+
+    def local_storage(self, site):
+        """localStorage の大きさ。Chromium の集計に入らないので、そのサイトの空のページを作って数える。サイトにはつながない"""
+        self.browser.send("Page.navigate", {"url": site + "/"}, self.session)
+        deadline = time.monotonic() + 3
+        while (left := deadline - time.monotonic()) > 0:
+            message = self.browser.receive(left)
+            if message and message.get("method") == "Fetch.requestPaused" and message.get("sessionId") == self.session:
+                self.call("Fetch.fulfillRequest", {"requestId": message["params"]["requestId"], "responseCode": 200,
+                                                   "responseHeaders": [{"name": "Content-Type", "value": "text/html"}], "body": ""})
+                break
+        count = "location.origin === %s ? Object.entries(localStorage).reduce((n, [k, v]) => n + k.length + v.length, 0) : 0" % json.dumps(site)
+        return self.call("Runtime.evaluate", {"expression": count, "returnByValue": True}).get("result", {}).get("value") or 0
+
+    def close(self):
+        self.browser.call("Target.closeTarget", {"targetId": self.target})
+
+
+def records(name, question):
+    """ブラウザの記録 (SQLite) を読む。動いている間は鍵がかかっているので、写しを読む"""
+    with tempfile.TemporaryDirectory(prefix="kiosk-", dir=SCREEN.parent) as copy:
+        try:
+            for end in ("", "-wal"):
+                if (path := PROFILE / "Default" / (name + end)).exists():
+                    shutil.copyfile(path, Path(copy, "records" + end))
+            with contextlib.closing(sqlite3.connect(Path(copy, "records"))) as book:
+                return book.execute(question).fetchall()
+        except (OSError, sqlite3.Error):
+            return []  # まだないか、版が違う
+
+
+def stored():
+    """データを持つサイトを、ブラウザの記録から拾う。[サイト, 大きさ, 埋め込まれて保存したときの鍵か None]
+    大きさは、別のサイトに埋め込まれて保存したものだけ。ほかは DevTools で聞ける"""
+    found = []
+    for number, key in records("WebStorage/QuotaManager", "SELECT id, storage_key FROM buckets"):
+        kept = (PROFILE / "Default/WebStorage" / str(number)).rglob("*") if "^" in key else ()
+        found.append([key, sum(path.stat().st_size for path in kept if path.is_file())])
+    # localStorage は別の記録にある。新しい Chromium は SQLite、前のものは LevelDB
+    found += [[key.decode(), size if b"^" in key else 0] for key, size in records("LocalStorage", "SELECT storage_key, total_size FROM maps")]
+    for path in PROFILE.glob("Default/Local Storage/leveldb/*.l[do][bg]"):
+        found += [[key.decode(), 0] for key in re.findall(rb"META(?:ACCESS)?:(https?://[\w.:\[\]-]+)", path.read_bytes())]
+    return [[site_of(key.partition("^")[0]), size, key if "^" in key else None] for key, size in found if site_of(key)]
+
+
+def site_data(browser, home, asked):
+    """サイトごとの、残っているデータの大きさ (大きい順)。asked の clear にサイトがあれば、先に消す"""
+    clear = asked.get("clear")
+    peek = Peek(browser)
+    try:
+        if clear:
+            # 開いたままだと、消した後に書き戻すことがある。離れてから消し、開き直す
+            browser.call("Page.navigate", {"url": "about:blank"}, browser.session)
+            if browser.dialog:
+                browser.call("Page.handleJavaScriptDialog", {"accept": True}, browser.session)
+            peek.call("Storage.clearDataForOrigin", {"origin": clear, "storageTypes": "all"})
+            for site, _, key in stored():
+                if key and site == clear:
+                    peek.call("Storage.clearDataForStorageKey", {"storageKey": key, "storageTypes": "all"})
+            # .example.com のように、下のサイトとも共有する Cookie は、上では消えない
+            for cookie in peek.call("Storage.getCookies").get("cookies", []):
+                if cookie["domain"].lstrip(".") == urlsplit(clear).hostname:
+                    peek.call("Network.deleteCookies", {key: cookie[key] for key in ("name", "domain", "path", "partitionKey") if key in cookie})
+        cookies = peek.call("Storage.getCookies").get("cookies", [])
+        sizes = dict.fromkeys([site_of(LOCAL), site_of(home), shown, *map(site_of, asked.get("urls", []))], 0)
+        for site, size, _ in stored():
+            sizes[site] = sizes.get(site, 0) + size
+        sizes.pop(None, None)
+        for site in sizes:
+            sizes[site] += int(peek.call("Storage.getUsageAndQuota", {"origin": site}).get("usage", 0)) + peek.local_storage(site)
+        for cookie in cookies:
+            # Cookie にはポートの区別がない。同じ名前のサイトがなければ、Cookie だけのサイトとして出す
+            host = cookie["domain"].lstrip(".")
+            same = [site for site in sizes if urlsplit(site).hostname == host] or [f"https://{host}"]
+            for site in same:
+                sizes[site] = sizes.get(site, 0) + cookie["size"]
+        return sorted(([site, size] for site, size in sizes.items() if size), key=lambda one: -one[1])
+    finally:
+        peek.close()
+        if clear:
+            browser.call("Page.navigate", {"url": with_ip(home)}, browser.session)
+
+
+def attend(browser, home, seconds):
+    """見張りの合間に、設定ページからの頼みごとを引き受ける"""
+    deadline = time.monotonic() + seconds
+    while not browser.crashed and (left := deadline - time.monotonic()) > 0:
+        browser.rest(min(left, 0.5))
+        if DATA_ASKED.exists() and browser.session and not browser.dialog:
+            asked = json.loads(DATA_ASKED.read_text())
+            DATA_ASKED.unlink()
+            try:
+                answer = {"sites": site_data(browser, home, asked)}
+            except (KeyError, TypeError, OSError) as e:
+                log(m(f"サイトのデータを調べられません ({type(e).__name__})", f"Could not check site data ({type(e).__name__})", f"사이트 데이터를 확인할 수 없습니다 ({type(e).__name__})", f"无法检查网站数据（{type(e).__name__}）", f"無法檢查網站資料（{type(e).__name__}）"))
+                answer = {"error": "確かめられません"}
+            new = DATA_ANSWER.with_suffix(".new")
+            new.write_text(json.dumps({"id": asked["id"], **answer}))
+            new.replace(DATA_ANSWER)
+
+
 def watch(browser, home):
     """開き直す必要が出るまで見張り、その理由を返す"""
     misses = errors = 0
@@ -1580,7 +1698,7 @@ def watch(browser, home):
         if browser.crashed or browser.look() is not None:
             break
     while True:
-        browser.rest(CHECK_EVERY)
+        attend(browser, home, CHECK_EVERY)
         if browser.crashed:
             return m("ページが落ちました", "The page crashed", "페이지가 비정상 종료되었습니다", "页面已崩溃", "頁面已當機")
         if browser.dialog:
@@ -2449,6 +2567,22 @@ WORDS = {
     "やめる": ["Cancel", "취소", "取消", "取消"],
     "ブラウザのデータを消す": ["Clear browser data", "브라우저 데이터 삭제", "清除浏览器数据", "清除瀏覽器資料"],
     "キャッシュだけ消す": ["Clear cache only", "캐시만 삭제", "仅清除缓存", "僅清除快取"],
+    "サイトを選んで消す": ["Clear one site", "사이트를 골라 삭제", "选择网站清除", "選擇網站清除"],
+    "大きさも見る": ["Shows sizes", "크기 표시", "显示大小", "顯示大小"],
+    "データが残っているサイトはありません。": ["No site has any data.", "데이터가 남은 사이트가 없습니다.", "没有网站留有数据。", "沒有網站留有資料。"],
+    "大きい順です。選ぶと、そのサイトのデータだけを消せます。\n画像などのキャッシュは、サイトごとに分けられないので入っていません。": [
+        "Largest first. Choose a site to clear only its data.\nCached images and files are not included, because they cannot be split by site.",
+        "큰 순서입니다. 고르면 그 사이트의 데이터만 삭제할 수 있습니다.\n이미지 등의 캐시는 사이트별로 나눌 수 없어 포함되지 않습니다.",
+        "按大小排列。选择后可只清除该网站的数据。\n图片等缓存无法按网站区分，因此未计入。",
+        "依大小排列。選擇後可只清除該網站的資料。\n圖片等快取無法依網站區分，因此未計入。"],
+    "このサイトのデータを消しますか？": ["Clear this site's data?", "이 사이트의 데이터를 삭제할까요?", "要清除此网站的数据吗？", "要清除此網站的資料嗎？"],
+    "このサイトのデータを消す": ["Clear this site's data", "이 사이트의 데이터 삭제", "清除此网站的数据", "清除此網站的資料"],
+    "{0}（{1}）\n消えるもの: ログイン状態、Cookie、ページが端末に保存したデータ\n残るもの: ほかのサイトのデータ、microSD の public_html に入れたファイル\n消したものは、元に戻せません。いつものページを開き直します。": [
+        "{0} ({1})\nRemoved: logins, cookies, data the site saved on this device\nKept: data of other sites, files in public_html on the microSD\nThis cannot be undone. The page is reopened.",
+        "{0} ({1})\n삭제: 로그인 상태, 쿠키, 페이지가 기기에 저장한 데이터\n유지: 다른 사이트의 데이터, microSD의 public_html에 넣은 파일\n삭제한 내용은 되돌릴 수 없습니다. 페이지를 다시 엽니다.",
+        "{0}（{1}）\n清除：登录状态、Cookie、网页保存在设备上的数据\n保留：其他网站的数据、microSD 中 public_html 的文件\n清除后无法恢复。会重新打开页面。",
+        "{0}（{1}）\n清除：登入狀態、Cookie、網頁儲存在裝置上的資料\n保留：其他網站的資料、microSD 中 public_html 的檔案\n清除後無法復原。會重新開啟頁面。"],
+    "消しました。": ["Cleared.", "삭제했습니다.", "已清除。", "已清除。"],
     "ログインは残る": ["Keeps logins", "로그인 유지", "保留登录", "保留登入"],
     "全部消す": ["Clear everything", "모두 삭제", "全部清除", "全部清除"],
     "ログインも消える": ["Removes logins too", "로그인도 삭제", "登录也会清除", "登入也會清除"],
@@ -3052,6 +3186,7 @@ settings watch    キーを見張り、「戻る」か Esc が 2 秒以内に 5 
 ほかの機器からも、キオスクで表示しているページからも使えない
 """
 
+import contextlib
 import fcntl
 import glob
 import json
@@ -3346,6 +3481,22 @@ def clear(what):
     return {}
 
 
+def site_data(clear=None):
+    """サイトごとの、ブラウザに残っているデータ。調べるのも消すのも、いつものページのブラウザを動かしている browser に頼む"""
+    number = time.monotonic_ns()
+    new = browser.DATA_ASKED.with_suffix(".new")
+    new.write_text(json.dumps({"id": number, "clear": clear, "urls": run("sudo", "-n", f"{LIB}/system", "urls").stdout.split()}))
+    new.replace(browser.DATA_ASKED)
+    for _ in range(300):
+        time.sleep(0.1)
+        with contextlib.suppress(OSError, ValueError):
+            answer = json.loads(browser.DATA_ANSWER.read_text())
+            if answer.pop("id") == number:
+                return answer
+    browser.DATA_ASKED.unlink(missing_ok=True)
+    return {"error": "確かめられません"}
+
+
 def reset():
     """受け取った人が最初から使えるように、入れたものを消す。名前、言語、向き、public_html の中身は変えない"""
     CLEAR.write_text("all")  # この後 URL を変えるとブラウザが開き直すので、その前に置く
@@ -3386,6 +3537,7 @@ ACTIONS = {
     "connection": lambda: browser.line.read(),
     "api": set_api,
     "clear": clear,
+    "data": site_data,
     "reset": reset,
     "reboot": lambda: power("reboot"),
     "poweroff": lambda: power("poweroff"),
@@ -3778,12 +3930,33 @@ function data(up) {
   const menu = list([
     ["← 戻る", "", up],
     ["キャッシュだけ消す", "ログインは残る", clear("cache")],
+    ["サイトを選んで消す", "大きさも見る", () => sites(back)],
     ["全部消す", "ログインも消える", () => sure("ブラウザのデータを全部消しますか？", "全部消す",
       "消えるもの: キャッシュ、Cookie、ログイン状態、ページが端末に保存したデータ\n残るもの: 開くページの URL、Wi-Fi、画面などの設定\n消したものは、元に戻せません。", back, clear("all"))],
   ]);
   screen("ブラウザのデータを消す", up, menu);
   note("古い表示が直らないときは「キャッシュだけ消す」を選びます。消した後、ページを開き直します。");
   menu.children[1].focus();
+}
+
+const bytes = n => n < 1e3 ? `${n} B` : n < 1e6 ? `${Math.round(n / 1e3)} KB` : n < 1e9 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(1)} GB`;
+
+// ブラウザにデータが残っているサイトの一覧
+async function sites(up, clear) {
+  screen("サイトを選んで消す", up, list([["← 戻る", "", up]]));
+  const mine = $("main").firstChild;
+  note(clear ? "消しています…" : "調べています…");
+  mine.firstChild.focus();
+  const r = await ask("data", ...(clear ? [clear] : []));
+  if (!mine.isConnected) return;
+  if (r.error) return note(r.error, true);
+  const name = site => site === "http://localhost:8080" ? "microSD の中のページ" : site.replace("https://", "");
+  const again = () => sites(up);
+  for (const [site, size] of r.sites) mine.append(...list([[name(site), bytes(size), () => sure("このサイトのデータを消しますか？", "このサイトのデータを消す",
+    ["{0}（{1}）\n消えるもの: ログイン状態、Cookie、ページが端末に保存したデータ\n残るもの: ほかのサイトのデータ、microSD の public_html に入れたファイル\n消したものは、元に戻せません。いつものページを開き直します。", name(site), bytes(size)],
+    again, () => sites(up, site))]]).children);
+  note(clear ? "消しました。" : r.sites.length ? "大きい順です。選ぶと、そのサイトのデータだけを消せます。\n画像などのキャッシュは、サイトごとに分けられないので入っていません。" : "データが残っているサイトはありません。");
+  (mine.children[1] || mine.firstChild).focus();
 }
 
 async function power(what, title, up) {

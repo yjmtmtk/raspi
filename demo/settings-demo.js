@@ -88,7 +88,13 @@ const DO = {
   step: () => ({ step }),
   latest: async () => (await wait(700), { text: say(S.updated ? "すでに最新です。" : "新しい版があります。") }),
   api: on => { S.api = on; tell("state", S); return {}; },
-  clear: () => ({}),
+  clear: () => { S.data = []; return {}; },
+  data: async clear => {
+    await wait(clear ? 1500 : 600);
+    S.data ||= [[S.url ? new URL(S.url).origin : "http://localhost:8080", 48213004], ["https://www.example.com", 2140300], ["https://photos.example.net", 61022], ["https://example.org", 312]];
+    S.data = S.data.filter(([site]) => site !== clear);
+    return { sites: S.data };
+  },
   reset: async () => {
     await wait(1200);
     Object.assign(S, { url: "", urls: [], ssid: "", night: null, size: "fhd", level: 100, muted: false, sound: null, api: false });
