@@ -21,7 +21,7 @@ const DO = {
   speak: () => ({ lang: S.lang, words: TV.words[S.lang] || {} }),
   lang: lang => { S.lang = lang; tell("state", S); return { here: !S.url, ...DO.speak() }; },
   status: async () => (await wait(250), {
-    site: host(S.url), api: S.api, urls: S.urls, volume: DO.volume(), rotate: S.rotate, size: S.size, night: S.night,
+    site: host(S.url), api: S.api, urls: S.urls, volume: DO.volume(), sound: DO.sound(S.sound), rotate: S.rotate, size: S.size, night: S.night,
     info: [
       ["名前", "kiosk-1a2b3c.local"],
       ["ネットワーク", S.ssid ? ["{0}（電波 {1}%）", S.ssid, 82] : "有線 LAN"],
@@ -35,6 +35,13 @@ const DO = {
   volume: way => {
     if (way) { S.level = Math.max(0, Math.min(100, S.level + (way === "up" ? 5 : -5))); S.muted = false; tell("volume", S); }
     return { level: S.level, muted: S.muted };
+  },
+  // テレビと、USB のマイク（イヤホン端子つき）がつながっていることにする
+  sound: name => {
+    S.sound = name || null;
+    tell("state", S);
+    const outputs = [{ name: "hdmi", label: "テレビ（HDMI）" }, { name: "usb", label: "USB Microphone" }];
+    return { outputs, chosen: S.sound, now: outputs.find(o => o.name === (S.sound || "hdmi")) };
   },
   networks: async () => (await wait(900), { networks: [
     ...(S.ssid ? [{ ssid: S.ssid, signal: 82, used: true, saved: true, kind: "psk" }] : []),
@@ -84,7 +91,7 @@ const DO = {
   clear: () => ({}),
   reset: async () => {
     await wait(1200);
-    Object.assign(S, { url: "", urls: [], ssid: "", night: null, size: "fhd", level: 100, muted: false, api: false });
+    Object.assign(S, { url: "", urls: [], ssid: "", night: null, size: "fhd", level: 100, muted: false, sound: null, api: false });
     tell("state", S); setTimeout(() => tell("reboot"), 1200);
     return {};
   },

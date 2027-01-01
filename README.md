@@ -130,6 +130,7 @@ You only need the arrow keys and OK. You type with an on-screen keyboard, or wit
 | Wi-Fi | Choose a network and connect. If it fails, the previous Wi-Fi comes back |
 | Page to show | Enter a URL, choose a page you opened before, or switch to [the pages on the microSD](#show-your-own-pages-from-the-microsd) |
 | Volume | Change it with left and right |
+| Sound output | Automatic, or one of the connected devices: the TV (HDMI), a USB or Bluetooth speaker and so on |
 | Display | Rotation, resolution, and when to turn the screen off at night. If the picture disappears, it goes back after 15 seconds |
 | System | Update, restart, turn off, clear browser data, factory reset |
 | Language | English, Japanese, Korean, Simplified Chinese, Traditional Chinese |
@@ -139,10 +140,11 @@ It also shows the name of the device, the network, the IP address, the free spac
 **Connection** tells you how well the connection is working, such as a weak Wi-Fi signal or an unstable link to the router. The numbers below it are the round trips to the router and to the internet. It measures only while the settings page is open and updates every few seconds. It works even if [the API is not allowed](#from-a-site-on-the-internet).
 
 - Your page stays open behind the settings. Press Back to return to where you were. The settings also close after 5 minutes without a key press
+- **Sound output**: starts as Automatic, which prefers a USB device over the TV. If the sound disappears when you connect a USB microphone that has a headphone jack, choose the TV here. The choice is kept after a restart. Automatic is used only while the chosen device is disconnected
 - **Screen off at night**: stops the video signal. Press a key to turn the screen on for 10 minutes. It does not turn off until the clock has been set from the internet
 - **Language**: changes the settings page, the how-to page, the power menu and the `kiosk` commands. Sites are also told that you prefer this language, from the next time they are opened. The first language is chosen in `make-sd.sh` or `setup.sh`
 - **Clear browser data**: if an old version of a page does not go away, choose **Clear cache only**. You stay logged in. Clearing everything also removes cookies, logins, and data that pages saved on the device (IndexedDB, OPFS and so on). Neither changes the URL, Wi-Fi or other settings
-- **Factory reset**: removes the URL (and the earlier ones), saved Wi-Fi networks, logins, resolution, night setting and volume, and restarts. The name, language, rotation and the contents of `public_html` stay
+- **Factory reset**: removes the URL (and the earlier ones), saved Wi-Fi networks, logins, resolution, night setting, volume and sound output, and restarts. The name, language, rotation and the contents of `public_html` stay
 - If `sudo` needs a password on your device, only the update does not work here. Use `kiosk update` over SSH
 
 > [!IMPORTANT]
