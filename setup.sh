@@ -739,7 +739,8 @@ def api_info(own, asked):
         model = Path("/proc/device-tree/model").read_text().strip("\0")
     except (OSError, ValueError):
         temperature = model = None
-    return {"name": os.uname().nodename, "model": model, "language": words.lang(), "temperature": temperature,
+    # 名前は、別々のサイトが同じ端末だと見分ける手がかりになるので、外のサイトには返さない
+    return {**({"name": os.uname().nodename} if own else {}), "model": model, "language": words.lang(), "temperature": temperature,
             "uptime": int(time.monotonic()), "storage": {"free": disk.free, "total": disk.total}}
 
 
@@ -2182,11 +2183,11 @@ WORDS = {
     "する": ["On", "사용", "开启", "開啟"],
     "本体の情報と操作を、開いたサイトに許可しますか？": ["Let sites use device info and controls?", "연 사이트에 기기 정보와 조작을 허용할까요?", "要允许打开的网站使用设备信息和控制吗？", "要允許開啟的網站使用裝置資訊和控制嗎？"],
     "許可する": ["Allow", "허용", "允许", "允許"],
-    "使えるのは、画面に開いているサイトです。URL を変えても、許可したままです。\n見られるもの: 端末の名前、温度、空き容量、つながり方と調子\n変えられるもの: 画面のオン・オフ、音量\nWi-Fi の名前と、microSD に入れたファイルは見せません。許可すると、ページを開き直します。": [
-        "Any site shown on the screen can use them, even after you change the URL.\nSites can see: device name, temperature, free space, connection type and quality\nSites can change: screen on/off, volume\nThe Wi-Fi name and your files on the microSD are not shared. The page is reopened.",
-        "화면에 열린 사이트가 쓸 수 있습니다. URL을 바꿔도 계속 허용됩니다.\n볼 수 있는 것: 기기 이름, 온도, 여유 공간, 연결 방식과 상태\n바꿀 수 있는 것: 화면 켜기/끄기, 음량\nWi-Fi 이름과 microSD에 넣은 파일은 알리지 않습니다. 허용하면 페이지를 다시 엽니다.",
-        "屏幕上打开的网站都可以使用。更改 URL 后仍然允许。\n可以查看：设备名称、温度、可用空间、连接方式和状况\n可以更改：屏幕开关、音量\n不会提供 Wi-Fi 名称和 microSD 中的文件。允许后会重新打开页面。",
-        "螢幕上開啟的網站都可以使用。變更 URL 後仍然允許。\n可以查看：裝置名稱、溫度、可用空間、連線方式和狀況\n可以變更：螢幕開關、音量\n不會提供 Wi-Fi 名稱和 microSD 中的檔案。允許後會重新開啟頁面。"],
+    "使えるのは、画面に開いているサイトです。URL を変えても、許可したままです。\n見られるもの: 機種、言語、温度、空き容量、つながり方と調子\n変えられるもの: 画面のオン・オフ、音量\n端末と Wi-Fi の名前、microSD に入れたファイルは見せません。許可すると、ページを開き直します。": [
+        "Any site shown on the screen can use them, even after you change the URL.\nSites can see: model, language, temperature, free space, connection type and quality\nSites can change: screen on/off, volume\nThe device name, Wi-Fi name and your files on the microSD are not shared. The page is reopened.",
+        "화면에 열린 사이트가 쓸 수 있습니다. URL을 바꿔도 계속 허용됩니다.\n볼 수 있는 것: 기종, 언어, 온도, 여유 공간, 연결 방식과 상태\n바꿀 수 있는 것: 화면 켜기/끄기, 음량\n기기와 Wi-Fi의 이름, microSD에 넣은 파일은 알리지 않습니다. 허용하면 페이지를 다시 엽니다.",
+        "屏幕上打开的网站都可以使用。更改 URL 后仍然允许。\n可以查看：型号、语言、温度、可用空间、连接方式和状况\n可以更改：屏幕开关、音量\n不会提供设备名称、Wi-Fi 名称和 microSD 中的文件。允许后会重新打开页面。",
+        "螢幕上開啟的網站都可以使用。變更 URL 後仍然允許。\n可以查看：機型、語言、溫度、可用空間、連線方式和狀況\n可以變更：螢幕開關、音量\n不會提供裝置名稱、Wi-Fi 名稱和 microSD 中的檔案。允許後會重新開啟頁面。"],
     "本体の情報と操作の許可をやめますか？": ["Stop letting sites use device info and controls?", "기기 정보와 조작 허용을 해제할까요?", "要停止允许使用设备信息和控制吗？", "要停止允許使用裝置資訊和控制嗎？"],
     "許可をやめる": ["Stop allowing", "허용 해제", "停止允许", "停止允許"],
     "いつものページを開き直します。": ["The page is reopened.", "페이지를 다시 엽니다.", "会重新打开页面。", "會重新開啟頁面。"],
@@ -3452,7 +3453,7 @@ function site(s) {
   function api() {
     const set = on => async () => { await ask("api", on); close(); };
     if (s.api) sure("本体の情報と操作の許可をやめますか？", "許可をやめる", "いつものページを開き直します。", () => site(s), set(false));
-    else sure("本体の情報と操作を、開いたサイトに許可しますか？", "許可する", "使えるのは、画面に開いているサイトです。URL を変えても、許可したままです。\n見られるもの: 端末の名前、温度、空き容量、つながり方と調子\n変えられるもの: 画面のオン・オフ、音量\nWi-Fi の名前と、microSD に入れたファイルは見せません。許可すると、ページを開き直します。", () => site(s), set(true));
+    else sure("本体の情報と操作を、開いたサイトに許可しますか？", "許可する", "使えるのは、画面に開いているサイトです。URL を変えても、許可したままです。\n見られるもの: 機種、言語、温度、空き容量、つながり方と調子\n変えられるもの: 画面のオン・オフ、音量\n端末と Wi-Fi の名前、microSD に入れたファイルは見せません。許可すると、ページを開き直します。", () => site(s), set(true));
   }
 
   function old(url, number) {

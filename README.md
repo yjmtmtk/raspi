@@ -331,7 +331,7 @@ This is off at first. To turn it on, turn on **Let sites use device info and con
 - Any site shown on the screen can use it, even after you change the URL. Turn it off before opening a site you do not trust
 - Other sites embedded in the page, such as ads, cannot use it
 - Use the full address, such as `http://localhost:8080/api/info`. The site must start with `https://`
-- `ssid` and `ip` are not returned, and `/api/files` is not available
+- `name`, `ssid` and `ip` are not returned, and `/api/files` is not available
 - Files in `public_html` cannot be embedded in other sites either
 - Other devices on the same network cannot use it
 
