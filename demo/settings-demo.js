@@ -21,7 +21,7 @@ const DO = {
   speak: () => ({ lang: S.lang, words: TV.words[S.lang] || {} }),
   lang: lang => { S.lang = lang; tell("state", S); return { here: !S.url, ...DO.speak() }; },
   status: async () => (await wait(250), {
-    site: host(S.url), api: S.api, urls: S.urls, volume: DO.volume(), rotate: S.rotate, size: S.size, zoom: S.zoom, night: S.night,
+    site: host(S.url), api: S.api, urls: S.urls, volume: DO.volume(), rotate: S.rotate, size: S.size, night: S.night,
     info: [
       ["名前", "kiosk-1a2b3c.local"],
       ["ネットワーク", S.ssid ? ["{0}（電波 {1}%）", S.ssid, 82] : "有線 LAN"],
@@ -84,7 +84,7 @@ const DO = {
   clear: () => ({}),
   reset: async () => {
     await wait(1200);
-    Object.assign(S, { url: "", urls: [], ssid: "", night: null, size: "fhd", zoom: 100, level: 100, muted: false, api: false });
+    Object.assign(S, { url: "", urls: [], ssid: "", night: null, size: "fhd", level: 100, muted: false, api: false });
     tell("state", S); setTimeout(() => tell("reboot"), 1200);
     return {};
   },

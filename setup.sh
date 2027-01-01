@@ -47,9 +47,10 @@ FILES=(
   /etc/systemd/logind.conf.d/50-kiosk.conf
   /etc/sudoers.d/kiosk
   /usr/local/bin/kiosk
-  "$LIB"/{browser,tv,status,power,maintenance,url,screen,volume,wifi,identity,settings,settings.html,system,welcome.html,words,say}
+  "$LIB"/{browser,tv,status,power,maintenance,url,screen,dot.ini,volume,wifi,identity,settings,settings.html,system,welcome.html,words,say}
   "$SETUP"
   "$HOME/.config/sway/config"
+  "$HOME/.config/sway/outputs"
   "$HOME/.config/kiosk-screen"
   "$HOME/.config/kiosk-night"
   "$HOME/.config/kiosk-clear"
@@ -244,7 +245,7 @@ setup() {
   sudo systemctl enable kiosk-tv.service kiosk-warm.service kiosk-identity.service
   # Pi 4 と Pi 5 は HDMI の口が 2 つある。どちらに挿しても同じにする
   set_cmdline quiet loglevel=0 \
-    "video=HDMI-A-1:1920x1080@60$kernel_rotate" "video=HDMI-A-2:1920x1080@60$kernel_rotate"
+    "video=HDMI-A-1:$(boot_size HDMI-A-1)$kernel_rotate" "video=HDMI-A-2:$(boot_size HDMI-A-2)$kernel_rotate"
 
   step "$(m "片付け" "Cleaning up" "정리" "清理" "清理")"
   commit
@@ -1846,6 +1847,18 @@ EOF
 
 # 画面の大きさに合わせて、表示の倍率を決めるコマンド
 write_screen() {
+  # 見えない 1 点。使い方は screen の keep_composing
+  put 644 "$LIB/dot.ini" <<'EOF'
+timeout = 10000
+width = 1
+height = 1
+border_offset = 0
+border_size = 0
+bar_padding = 0
+background_color = 00000000
+border_color = 00000000
+bar_color = 00000000
+EOF
   put 755 "$LIB/screen" <<'EOF'
 #!/usr/bin/python3 -I
 """画面の大きさに関わらず、ページからはいつも 1920x1080 (縦なら 1080x1920) に見えるようにする
@@ -1853,7 +1866,6 @@ write_screen() {
 kiosk screen        いまの画面の大きさと倍率を見る
 kiosk screen fhd    フル HD で出す (標準)。出せない画面には、その画面の大きさに縮めて出す
 kiosk screen 4k     4K の画面には 4K の細かさで出す。4K でない画面では fhd と同じ
-kiosk screen zoom 125    文字や絵を 125% の大きさにする (50 から 300。標準は 100)。その分、ページに入る量は減る
 """
 
 import ctypes
@@ -1862,9 +1874,11 @@ import glob
 import json
 import math
 import os
+import re
 import struct
 import subprocess
 import sys
+import threading
 import time
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
@@ -1873,6 +1887,8 @@ sys.dont_write_bytecode = True
 m = SourceFileLoader("words", "/usr/local/lib/kiosk/words").load_module().m
 
 CHOICE = Path.home() / ".config/kiosk-screen"
+OUTPUTS = Path.home() / ".config/sway/outputs"  # Sway が起動するときに読む、画面ごとの大きさ
+CMDLINE = Path("/boot/firmware/cmdline.txt")
 WIDTH, HEIGHT = 1920, 1080
 
 GETCONNECTOR = 0xC05064A7  # 画面につながる口の情報を読む DRM の命令
@@ -1932,18 +1948,17 @@ def pick(modes, real, choice):
     return best(WIDTH, HEIGHT, known) or max(known, key=lambda m: (known[m], m[0] * m[1], -abs(m[2] - 60000)))
 
 
-def scale_for(width, height, zoom):
+def scale_for(width, height):
     """ページに 1920x1080 以上が入る、いちばん大きい倍率。Sway が扱える 1/120 きざみにする"""
-    return math.floor(min(width / WIDTH, height / HEIGHT) * zoom / 100 * 120 + 1e-6) / 120
+    return math.floor(min(width / WIDTH, height / HEIGHT) * 120 + 1e-6) / 120
 
 
 def read_choice():
-    """選んである (細かさ, 文字の大きさ)"""
+    """選んである細かさ。以前の版が後ろに書いた文字の大きさは、読み飛ばす"""
     try:
-        size, zoom = (CHOICE.read_text().split() + ["100"])[:2]
-        return size, int(zoom)
-    except (OSError, ValueError):
-        return "fhd", 100
+        return CHOICE.read_text().split()[0]
+    except (OSError, IndexError):
+        return "fhd"
 
 
 def sway(*args):
@@ -1957,29 +1972,61 @@ def outputs():
         return []
 
 
-def refit():
-    """開いているページを、新しい倍率に合わせ直す
+def remember(name, mode, scale, real):
+    """次に起動するときは、初めからこの大きさで出す。起動中の文字の画面は、出せる画面ならフル HD のまま"""
+    if not any(mode[:2] == r[:2] for r in real):
+        return  # 画面の情報を読めなかった
+    width, height, refresh = mode
+    line = f"output {name} mode {width}x{height}@{refresh / 1000:.3f}Hz scale {scale:.7f}"
+    old = OUTPUTS.read_text().splitlines() if OUTPUTS.exists() else []
+    if line not in old:
+        new = OUTPUTS.with_name("outputs.new")
+        new.write_text("\n".join([o for o in old if not o.startswith(f"output {name} ")] + [line]) + "\n")
+        new.replace(OUTPUTS)
+    full = any(r[:2] == (WIDTH, HEIGHT) for r in real)
+    boot = f"{WIDTH}x{HEIGHT}@60" if full else f"{width}x{height}@{round(refresh / 1000)}"
+    found = re.search(rf"video={name}:(\d+x\d+@\d+)", CMDLINE.read_text())
+    if found and found[1] != boot:
+        subprocess.run(["sudo", "-n", "/usr/local/lib/kiosk/system", "size", name, boot], capture_output=True)
 
-    Chromium は、開いたまま倍率が変わると前の倍率で描き続け、端が切れたり黒く余ったりする (156 で確認)。
-    全画面を入れ直すと正しくなる。裏にあるいつものページと、設定ページの両方に効かせる
+
+scaled = threading.Event()  # 倍率が 1 でない画面があるか
+
+
+def keep_composing():
+    """倍率が 1 でない間、見えない 1 点を重ねておく
+
+    Sway は、画面が全画面の窓だけなら、合成せずにそのままテレビへ出す。このとき Raspberry Pi 版 wlroots 0.18.2 は
+    置く大きさに倍率を掛け忘れ、4K では左上 4 分の 1 に縮む (0.19.1 で直っている)。何か重なっていれば合成する。
+    Sway の設定で止めると、不具合のないフル HD まで重くなる
     """
-    for way in ("disable", "enable"):
-        time.sleep(0.3)  # 続けて頼むと 1 つにまとめられ、何も起きない
-        sway(f'[app_id="."] fullscreen {way}')
+    while True:
+        scaled.wait()
+        try:
+            with subprocess.Popen(["wob", "--config", "/usr/local/lib/kiosk/dot.ini"], stdin=subprocess.PIPE, text=True) as wob:
+                while scaled.is_set() and wob.poll() is None:
+                    print(0, file=wob.stdin, flush=True)
+                    time.sleep(5)  # wob は 10 秒で消すので、その前に出し直す
+        except BrokenPipeError:
+            pass
+        time.sleep(1)
 
 
 tried = {}
 
 
-def adjust():
-    choice, zoom = read_choice()
+def adjust(keep=False):
+    choice = read_choice()
     for output in outputs():
         name, now = output["name"], output["current_mode"]
         modes = [(m["width"], m["height"], m["refresh"]) for m in output["modes"]]
-        mode = pick(modes, real_modes(name), choice)
+        real = real_modes(name)
+        mode = pick(modes, real, choice)
         if mode is None:
             continue
-        scale = scale_for(*mode[:2], zoom)
+        scale = scale_for(*mode[:2])
+        if keep:
+            remember(name, mode, scale, real)
         if (now["width"], now["height"], now["refresh"]) == mode and abs(output["scale"] - scale) < 0.001:
             tried.pop(name, None)
             continue
@@ -1990,8 +2037,7 @@ def adjust():
         width, height, refresh = mode
         print(m(f"{name}: {width}x{height} 倍率 {scale:.3g} にします", f"{name}: changing to {width}x{height}, scale {scale:.3g}", f"{name}: {width}x{height}, 배율 {scale:.3g}(으)로 바꿉니다", f"{name}：更改为 {width}x{height}，缩放 {scale:.3g}", f"{name}：變更為 {width}x{height}，縮放 {scale:.3g}"), flush=True)
         sway(f"output {name} mode {width}x{height}@{refresh / 1000:.3f}Hz scale {scale:.7f}")
-        if abs(output["scale"] - scale) >= 0.001:
-            refit()
+    (scaled.set if any(abs(o["scale"] - 1) > 0.001 for o in outputs()) else scaled.clear)()
 
 
 def show():
@@ -2014,24 +2060,20 @@ match sys.argv[1:]:
     case []:
         show()
     case ["4k" | "fhd" as choice]:
-        CHOICE.write_text(f"{choice} {read_choice()[1]}\n")
-        adjust()
-        show()
-    case ["zoom", percent] if percent.isdecimal() and 50 <= int(percent) <= 300:
-        CHOICE.write_text(f"{read_choice()[0]} {int(percent)}\n")
+        CHOICE.write_text(f"{choice}\n")
         adjust()
         show()
     case ["watch"]:  # Sway から動かす。画面をつなぎ替えたら合わせ直す
         with subprocess.Popen(["swaymsg", "-t", "subscribe", "-m", '["output"]'], stdout=subprocess.PIPE, text=True) as events:
-            adjust()
+            threading.Thread(target=keep_composing, daemon=True).start()
+            adjust(keep=True)
             for _ in events.stdout:
-                adjust()
+                adjust(keep=True)
     case _:
         sys.exit("\n".join(f"kiosk screen {command:10}{text}" for command, text in {
             "": m("いまの画面の大きさと倍率を見る", "Show the current resolution and scale", "현재 화면 크기와 배율 보기", "查看当前的分辨率和缩放", "查看目前的解析度和縮放"),
             "fhd": m("フル HD で出す (標準)", "Full HD (default)", "풀 HD로 출력 (기본)", "以全高清输出（默认）", "以 Full HD 輸出（預設）"),
             "4k": m("4K の画面には 4K で出す", "4K, if the screen supports it", "4K 화면이면 4K로 출력", "屏幕支持时以 4K 输出", "螢幕支援時以 4K 輸出"),
-            "zoom 125": m("文字や絵の大きさ (50 から 300。標準は 100)", "Size of text and images (50 to 300, default 100)", "글자와 그림 크기 (50~300, 기본 100)", "文字和图片的大小（50 到 300，默认 100）", "文字和圖片的大小（50 到 300，預設 100）"),
         }.items()))
 EOF
 }
@@ -2147,7 +2189,7 @@ WORDS = {
     "使えません": ["Not available", "사용할 수 없음", "不可用", "無法使用"],
     "◀ 消音中 {0}% ▶": ["◀ Muted {0}% ▶", "◀ 음소거 {0}% ▶", "◀ 静音 {0}% ▶", "◀ 靜音 {0}% ▶"],
     "画面": ["Display", "화면", "屏幕", "螢幕"],
-    "{0}・{1}・文字 {2}%": ["{0}, {1}, text {2}%", "{0} · {1} · 글자 {2}%", "{0}・{1}・文字 {2}%", "{0}・{1}・文字 {2}%"],
+    "{0}・{1}": ["{0}, {1}", "{0} · {1}", "{0}・{1}", "{0}・{1}"],
     "本体": ["System", "기기", "本机", "本機"],
     "更新・再起動・電源・データ": ["Update, power, data", "업데이트 · 전원 · 데이터", "更新・重启・电源・数据", "更新・重新啟動・電源・資料"],
     "言語 / Language": ["Language", "언어 / Language", "语言 / Language", "語言 / Language"],
@@ -2189,12 +2231,10 @@ WORDS = {
     "フル HD": ["Full HD", "풀 HD", "全高清", "Full HD"],
     "フル HD（標準）": ["Full HD (default)", "풀 HD (기본)", "全高清（默认）", "Full HD（預設）"],
     "4K（対応する画面だけ）": ["4K (if the screen supports it)", "4K (지원하는 화면만)", "4K（仅限支持的屏幕）", "4K（僅限支援的螢幕）"],
-    "100%（標準）": ["100% (default)", "100% (기본)", "100%（默认）", "100%（預設）"],
     "いまここ": ["Current", "현재", "当前", "目前"],
     "向き": ["Orientation", "방향", "方向", "方向"],
     "画面の向き": ["Orientation", "화면 방향", "屏幕方向", "螢幕方向"],
     "解像度": ["Resolution", "해상도", "分辨率", "解析度"],
-    "文字の大きさ": ["Text size", "글자 크기", "文字大小", "文字大小"],
     "夜に画面を消す": ["Turn screen off at night", "밤에 화면 끄기", "夜间关闭屏幕", "夜間關閉螢幕"],
     "しない": ["Off", "안 함", "关闭", "關閉"],
     "{0} から {1} まで": ["{0} to {1}", "{0}부터 {1}까지", "{0} 至 {1}", "{0} 至 {1}"],
@@ -2242,8 +2282,8 @@ WORDS = {
     "出荷時の状態に戻す": ["Factory reset", "공장 초기화", "恢复出厂设置", "恢復原廠設定"],
     "出荷時の状態に戻しますか？": ["Factory reset?", "공장 초기화할까요?", "要恢复出厂设置吗？", "要恢復原廠設定嗎？"],
     "消して再起動する": ["Erase and restart", "삭제하고 다시 시작", "清除并重启", "清除並重新啟動"],
-    "消えるもの: 開くページの URL、登録した Wi-Fi、ページのログイン状態、解像度・文字の大きさ・夜の設定・音量\n残るもの: 名前、言語、画面の向き、public_html の中身\n消したものは、元に戻せません。": [
-        "Removed: page URLs, saved Wi-Fi, logins, resolution, text size, night setting, volume\nKept: name, language, orientation, files in public_html\nThis cannot be undone.",
+    "消えるもの: 開くページの URL、登録した Wi-Fi、ページのログイン状態、解像度・夜の設定・音量\n残るもの: 名前、言語、画面の向き、public_html の中身\n消したものは、元に戻せません。": [
+        "Removed: page URLs, saved Wi-Fi, logins, resolution, night setting, volume\nKept: name, language, orientation, files in public_html\nThis cannot be undone.",
         "삭제: 페이지 URL, 저장한 Wi-Fi, 로그인 상태, 해상도·글자 크기·야간 설정·음량\n유지: 이름, 언어, 화면 방향, public_html의 내용\n삭제한 내용은 되돌릴 수 없습니다.",
         "清除：页面 URL、已保存的 Wi-Fi、登录状态、分辨率、文字大小、夜间设置、音量\n保留：名称、语言、屏幕方向、public_html 的内容\n清除后无法恢复。",
         "清除：頁面 URL、已儲存的 Wi-Fi、登入狀態、解析度、文字大小、夜間設定、音量\n保留：名稱、語言、螢幕方向、public_html 的內容\n清除後無法復原。"],
@@ -2922,10 +2962,9 @@ def rotation():
 
 def screen_choice():
     try:
-        size, zoom = ((Path.home() / ".config/kiosk-screen").read_text().split() + ["100"])[:2]
-    except (OSError, ValueError):
-        size, zoom = "fhd", "100"
-    return size, zoom
+        return (Path.home() / ".config/kiosk-screen").read_text().split()[0]
+    except (OSError, IndexError):
+        return "fhd"
 
 
 def status():
@@ -2941,8 +2980,7 @@ def status():
         "urls": run("sudo", "-n", f"{LIB}/system", "urls").stdout.splitlines(),
         "volume": volume(),
         "rotate": rotation(),
-        "size": screen_choice()[0],
-        "zoom": screen_choice()[1],
+        "size": screen_choice(),
         "night": night(),
         "info": [
             ["名前", f"{os.uname().nodename}.local"],
@@ -2972,7 +3010,7 @@ def put_screen(kind, value):
     if kind == "rotate":
         run("swaymsg", f"output * transform {value}")
     else:
-        run(f"{LIB}/screen", *(["zoom", value] if kind == "zoom" else [value]))
+        run(f"{LIB}/screen", value)
 
 
 def try_screen(kind, value):
@@ -2981,7 +3019,7 @@ def try_screen(kind, value):
     undo_screen()
     revert = threading.Timer(KEEP_WITHIN, undo_screen)
     revert.kind, revert.value = kind, value
-    revert.old = {"rotate": rotation(), "size": screen_choice()[0], "zoom": screen_choice()[1]}[kind]
+    revert.old = {"rotate": rotation(), "size": screen_choice()}[kind]
     revert.daemon = True
     put_screen(kind, value)
     revert.start()
@@ -3369,7 +3407,7 @@ async function home(message = "", bad, focus = 1) {
     ["Wi-Fi", "選ぶ", networks],
     ["開くページ", s.site, () => site(s)],
     ["音量", s.volume ? level(s.volume) : "", null, change],
-    ["画面", ["{0}・{1}・文字 {2}%", TURNS[s.rotate], SIZES[s.size], s.zoom], () => display(s)],
+    ["画面", ["{0}・{1}", TURNS[s.rotate], SIZES[s.size]], () => display(s)],
     ["本体", "更新・再起動・電源・データ", () => machine(s)],
     ["言語 / Language", LANGS[document.documentElement.lang], languages],
   ]);
@@ -3417,7 +3455,7 @@ function display(s, focus = 1) {
   const choose = (title, kind, choices, at) => () => {
     const from = () => display(s, at);
     const menu = list([["← 戻る", "", from], ...Object.entries(choices).map(([value, name]) =>
-      [name, value === s[kind] ? "いまここ" : "", async () => { if (value === s[kind]) from(); else { await ask("try", kind, value); check(() => again(at), kind === "zoom" ? value : 100); } }])]);
+      [name, value === s[kind] ? "いまここ" : "", async () => { if (value === s[kind]) from(); else { await ask("try", kind, value); check(() => again(at)); } }])]);
     screen(title, from, menu);
     menu.children[1 + Math.max(0, [...menu.children].slice(1).findIndex(b => b.lastChild.textContent))].focus();
   };
@@ -3425,21 +3463,18 @@ function display(s, focus = 1) {
     ["← 戻る", "", up],
     ["向き", TURNS[s.rotate], choose("画面の向き", "rotate", TURNS, 1)],
     ["解像度", SIZES[s.size], choose("解像度", "size", { fhd: "フル HD（標準）", "4k": "4K（対応する画面だけ）" }, 2)],
-    ["文字の大きさ", `${s.zoom}%`, choose("文字の大きさ", "zoom", { 75: "75%", 100: "100%（標準）", 125: "125%", 150: "150%", 200: "200%" }, 3)],
-    ["夜に画面を消す", s.night ? ["{0} から {1} まで", ...s.night] : "しない", () => dark(s.night, () => again(4))],
+    ["夜に画面を消す", s.night ? ["{0} から {1} まで", ...s.night] : "しない", () => dark(s.night, () => again(3))],
   ]);
   screen("画面", up, menu);
   note("変えた後に映らなくなっても、15 秒で元に戻ります。");
   menu.children[focus].focus();
 }
 
-// zoom: 設定ページの文字はいつも同じ大きさなので、この画面だけは選んだ大きさで見せる
-function check(next, zoom) {
+function check(next) {
   let left = 15;
   const stop = what => async () => { clearInterval(timer); const r = await ask(what); await next(); if (r.error) note(r.error, true); };
   const menu = list([["このままにする", "", stop("keep")], ["元に戻す", "", stop("back")]]);
   screen("見えていますか？", stop("back"), menu);
-  menu.style.fontSize = `${zoom}%`;
   const count = () => note(["{0} 秒で元に戻ります。", left]);
   const timer = setInterval(() => { if (--left > 0) count(); else stop("back")(); }, 1000);
   count();
@@ -3477,7 +3512,7 @@ function machine(s, focus = 1) {
     ["電源を切る", "", () => sure("電源を切りますか？", "電源を切る", "", here(3), () => power("poweroff", "電源を切っています…", here(3)))],
     ["ブラウザのデータを消す", "", () => data(here(4))],
     ["出荷時の状態に戻す", "", () => sure("出荷時の状態に戻しますか？", "消して再起動する",
-      "消えるもの: 開くページの URL、登録した Wi-Fi、ページのログイン状態、解像度・文字の大きさ・夜の設定・音量\n残るもの: 名前、言語、画面の向き、public_html の中身\n消したものは、元に戻せません。", here(5),
+      "消えるもの: 開くページの URL、登録した Wi-Fi、ページのログイン状態、解像度・夜の設定・音量\n残るもの: 名前、言語、画面の向き、public_html の中身\n消したものは、元に戻せません。", here(5),
       () => power("reset", "消しています…", here(5)))],
   ]);
   screen("本体", up, menu);
@@ -3708,9 +3743,20 @@ EOF
   put 755 "$LIB/system" <<'EOF'
 #!/bin/bash
 # system rotate 90       起動中の文字の画面の向きを変える
+# system size HDMI-A-1 1280x720@60   起動中の画面の大きさを変える
 # system urls            前に開いていた URL を出す
 # system urls forget 2   2 番目の URL を忘れる。番号がなければ全部
 set -e
+
+# 起動のときに読まれる 1 行を変える。途中で電源が切れても起動できなくならないよう、書き終えてから入れ替える
+cmdline() {
+  local file=/boot/firmware/cmdline.txt
+  grep -q root= "$file"
+  sed -E "1s/$1/g" "$file" >"$file.kiosk-new"
+  sync
+  mv "$file.kiosk-new" "$file"
+  sync
+}
 
 case "$1 $2" in
   "urls ") cat /var/lib/kiosk/urls 2>/dev/null || true ;;
@@ -3720,13 +3766,11 @@ case "$1 $2" in
   "rotate 0" | "rotate 90" | "rotate 180" | "rotate 270")
     turn=$(((360 - $2) % 360)) # カーネルは Sway と回る向きが逆
     [ "$turn" = 0 ] && turn="" || turn=",rotate=$turn"
-    file=/boot/firmware/cmdline.txt
-    grep -q root= "$file"
-    # 途中で電源が切れても起動できなくならないよう、書き終えてから入れ替える
-    sed -E "1s/(video=HDMI-A-[12]:1920x1080@60)(,rotate=[0-9]+)?/\1$turn/g" "$file" >"$file.kiosk-new"
-    sync
-    mv "$file.kiosk-new" "$file"
-    sync
+    cmdline "(video=HDMI-A-[12]:[0-9]+x[0-9]+@[0-9]+)(,rotate=[0-9]+)?/\1$turn"
+    ;;
+  "size HDMI-A-1" | "size HDMI-A-2")
+    [[ ${3:-} =~ ^[0-9]{3,4}x[0-9]{3,4}@[0-9]{2,3}$ ]]
+    cmdline "(video=$2:)[0-9]+x[0-9]+@[0-9]+/\1$3"
     ;;
   *) exit 1 ;;
 esac
@@ -3804,11 +3848,13 @@ write_user_files() {
 
   mkdir -p ~/.config/sway ~/.config/wireplumber/wireplumber.conf.d
 
+  touch ~/.config/sway/outputs
   cat >~/.config/sway/config <<EOF
 seat seat0 hide_cursor 3000
 
-# 起動してすぐはフル HD。出せない画面なら、screen がその画面に合わせて直す
+# 初めての画面はフル HD。出せないなら、screen がその画面に合わせて直し、次の起動のために outputs に書いておく
 output * mode 1920x1080 scale 1$transform
+include ~/.config/sway/outputs
 exec systemd-cat -t kiosk /usr/local/lib/kiosk/screen watch
 
 # Ctrl+Alt+F2 などで、文字の画面に切り替わらないようにする
@@ -3938,6 +3984,13 @@ EOF
 OURS='^(video=HDMI-A-[12]:.*|fbcon=rotate:.*|quiet|loglevel=.*|consoleblank=.*)$'
 
 # cmdline.txt は 1 行だけのファイル。自分が扱う単語を取り除いてから、引数の単語を足す
+# 起動中の画面の大きさ。フル HD を出せない画面では screen が書き換えるので、それを引き継ぐ
+boot_size() {
+  local size
+  size=$(sed -nE "1s/.*video=$1:([0-9]+x[0-9]+@[0-9]+).*/\1/p" "$CMDLINE")
+  echo "${size:-1920x1080@60}"
+}
+
 set_cmdline() {
   local line word words kept=()
   line=$(head -n1 "$CMDLINE")
