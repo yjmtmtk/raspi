@@ -466,13 +466,13 @@ usage() {
 # Chromium の新しい版があれば、newer に入れる。確かめられなければ失敗を返す
 # sudo が要らないよう、一覧は自分の場所に取る。メモリの上なので、電源を切ると消える
 find_chromium() {
-  local lists=${XDG_RUNTIME_DIR:-$tmp}/kiosk-apt source options now found
-  options=(-o "Dir::State::Lists=$lists" -o "Dir::Cache=$lists/cache" -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= -o Debug::NoLocking=1)
+  local place=${XDG_RUNTIME_DIR:-$tmp}/kiosk-apt source options now found
+  options=(-o "Dir::State::Lists=$place/lists" -o "Dir::Cache=$place/cache" -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= -o Debug::NoLocking=1)
   # Chromium を配っている所だけを見る。Debian の一覧は大きく、時間がかかる
   for source in /etc/apt/sources.list.d/raspi.{sources,list}; do
     [ ! -e "$source" ] || { options+=(-o "Dir::Etc::SourceList=$source" -o Dir::Etc::SourceParts=-); break; }
   done
-  mkdir -p "$lists/partial" "$lists/cache/archives/partial" &&
+  mkdir -p "$place/lists/partial" "$place/cache/archives/partial" &&
     apt-get "${options[@]}" -qq -o Acquire::Languages=none -o APT::Update::Error-Mode=any update >/dev/null 2>&1 || return 1
   now=$(dpkg-query -W -f '${Version}' chromium 2>/dev/null) || return 1
   found=$(LC_ALL=C apt-cache "${options[@]}" policy chromium | sed -n 's/^ *Candidate: //p')
