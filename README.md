@@ -130,7 +130,7 @@ You only need the arrow keys and OK. You type with an on-screen keyboard, or wit
 | Wi-Fi | Choose a network and connect. If it fails, the previous Wi-Fi comes back |
 | Page to show | Enter a URL, choose a page you opened before, or switch to [the pages on the microSD](#show-your-own-pages-from-the-microsd) |
 | Volume | Change it with left and right |
-| Display | Rotation, resolution, text size, and when to turn the screen off at night. If the picture disappears, it goes back after 15 seconds |
+| Display | Rotation, resolution, and when to turn the screen off at night. If the picture disappears, it goes back after 15 seconds |
 | System | Update, restart, turn off, clear browser data, factory reset |
 | Language | English, Japanese, Korean, Simplified Chinese, Traditional Chinese |
 
@@ -142,7 +142,7 @@ It also shows the name of the device, the network, the IP address, the free spac
 - **Screen off at night**: stops the video signal. Press a key to turn the screen on for 10 minutes. It does not turn off until the clock has been set from the internet
 - **Language**: changes the settings page, the how-to page, the power menu and the `kiosk` commands. Sites are also told that you prefer this language, from the next time they are opened. The first language is chosen in `make-sd.sh` or `setup.sh`
 - **Clear browser data**: if an old version of a page does not go away, choose **Clear cache only**. You stay logged in. Clearing everything also removes cookies, logins, and data that pages saved on the device (IndexedDB, OPFS and so on). Neither changes the URL, Wi-Fi or other settings
-- **Factory reset**: removes the URL (and the earlier ones), saved Wi-Fi networks, logins, resolution, text size, night setting and volume, and restarts. The name, language, rotation and the contents of `public_html` stay
+- **Factory reset**: removes the URL (and the earlier ones), saved Wi-Fi networks, logins, resolution, night setting and volume, and restarts. The name, language, rotation and the contents of `public_html` stay
 - If `sudo` needs a password on your device, only the update does not work here. Use `kiosk update` over SSH
 
 > [!IMPORTANT]
@@ -158,7 +158,7 @@ After the setup, log in over SSH and use `kiosk`. `kiosk` alone lists the comman
 | `kiosk url` | [Change the URL](#change-the-url) |
 | `kiosk wifi` | [Connect to Wi-Fi](#connect-to-wi-fi) |
 | `kiosk rotate 90` | [Rotate the screen](#rotate-the-screen) |
-| `kiosk screen` | [Show or change the resolution and text size](#screen-size) |
+| `kiosk screen` | [Show or change the resolution](#screen-size) |
 | `kiosk update` | [Update to the latest version](#update) |
 | `kiosk undo` | [Undo the setup](#undo) |
 
@@ -423,7 +423,7 @@ On any screen, the page sees 1920×1080 (1080×1920 in portrait). Design your pa
 | Screen | How it is shown |
 | --- | --- |
 | Supports Full HD (including 4K screens) | Shown in Full HD as it is |
-| Does not support Full HD (such as 1280×720) | Scaled down so that everything fits |
+| Does not support Full HD (such as 1280×720) | Scaled down so that everything fits. From the second start, the startup screen uses that size too |
 | Not 16:9 | Scaled so that 1920×1080 always fits. The page sees some extra width or height |
 
 If you connect another screen, it adjusts automatically.
@@ -433,7 +433,6 @@ To show text and photos in more detail on a 4K screen, run this on the device. T
 ```bash
 kiosk screen 4k          # show in 4K detail. Same as fhd on a screen that is not 4K
 kiosk screen fhd         # back to standard
-kiosk screen zoom 125    # make text and images 125% (standard is 100). Less fits on the page
 kiosk screen             # show the current size and scale
 ```
 
