@@ -261,6 +261,7 @@ await fetch("/api/screen", {
 | --- | --- |
 | `/api/info` | `name`, `model`, `language` of the screens, `temperature` (°C), `uptime` (seconds), `storage` free and total (bytes) |
 | `/api/network` | `connected`, `type` (`"wifi"` or `"wired"`), `signal` (%), `ssid`, `ip` |
+| `/api/connection` | How well the connection is working, and why it is not. See [below](#check-the-connection) |
 | `/api/files` | `files`: what is in `public_html`, with `name`, `folder`, `url`, `type`, `size`, `modified`. For a folder inside it, `/api/files?path=folder` |
 | `/api/screen` | `on`, `width`, `height` |
 | `/api/volume` | `level` (0 to 100), `muted` |
@@ -289,6 +290,37 @@ This example shows the photos in `public_html` one after another. Save it as `in
   setInterval(next, 10000);
 </script>
 ```
+
+### Check the connection
+
+`/api/connection` measures the round trip to the router and to the internet, and returns the result as `state`. Use it to show where the problem is when video looks rough or a page is slow.
+
+```js
+setInterval(async () => {
+  const { state } = await (await fetch("/api/connection")).json();
+  document.body.classList.toggle("trouble", !["good", "measuring"].includes(state));
+}, 2000);
+```
+
+| `state` | Meaning |
+| --- | --- |
+| `good` | No problem |
+| `weak` | The Wi-Fi signal is weak. Move closer to the router or use a cable |
+| `unstable` | The signal is strong enough, but the time to the router keeps jumping. Other devices on the same channel are one possible reason |
+| `busy` | This device is sending or receiving so much that the connection is clogged |
+| `internet` | The router is fine, but the connection beyond it is slow or down |
+| `offline` | Not connected to a network |
+| `measuring` | Just started. It takes about 5 seconds |
+
+| Also returned | Contents |
+| --- | --- |
+| `router`, `internet` | Round trips over the last 20 seconds: `latency` is the middle value (ms), `worst` is the slowest, and `loss` is the share with no answer (%). `null` if it does not answer pings |
+| `wifi` | `strength` of the signal (dBm, closer to 0 is stronger), and the link speed to `send` and `receive` (Mbps). `null` on a cable |
+| `traffic` | How much this device is `send`ing and `receive`ing (kbps) |
+
+- It measures only while you keep asking, and stops after 60 seconds without a request. To keep watching `state`, call it every few seconds
+- To measure, it sends about 7 small packets (pings) per second in total to the router and `1.1.1.1`
+- `state` is a guide. Check it against the other numbers
 
 ### From a site on the internet
 

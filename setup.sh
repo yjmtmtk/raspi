@@ -203,7 +203,7 @@ setup() {
     sway chromium python3 fuzzel wob \
     pipewire pipewire-pulse wireplumber rtkit \
     fonts-liberation fonts-noto-color-emoji \
-    cec-utils v4l-utils ir-keytable ||
+    cec-utils v4l-utils ir-keytable iw iputils-ping ||
     die "$(m "パッケージを入れられませんでした。ネットワークと SD カードの空きを確かめてください" "Could not install the packages. Check the network and the free space on the microSD" "패키지를 설치하지 못했습니다. 네트워크와 microSD 여유 공간을 확인하세요" "无法安装软件包。请检查网络和 microSD 可用空间" "無法安裝套件。請檢查網路和 microSD 可用空間")"
   install_cjk
 
@@ -515,6 +515,7 @@ import shutil
 import signal
 import socket
 import ssl
+import statistics
 import subprocess
 import sys
 import threading
@@ -787,8 +788,203 @@ def api_volume(own, asked):
     return {"level": round(float(now[1]) * 100), "muted": len(now) > 2}
 
 
+class Line:
+    """ルーターと外への往復時間を測り続け、つながりの調子と、悪いときの理由を見分ける。
+
+    聞かれている間だけ測り、しばらく聞かれなければ止める。使わない端末では何も送らない。"""
+
+    OUTSIDE = "1.1.1.1"
+    WINDOW = 20  # 直近の何秒で決めるか
+    HISTORY = 120  # 通信の量との関係は、空いていたときとも比べたいので、長めに見る
+    LOST = 3  # 何秒返事がなければ、なくなったとみなすか
+    IDLE = 60  # 何秒聞かれなければ止めるか
+    SLOW = 100  # ルーターまでは、ふつう数ミリ秒。これを超えたら乱れ
+    WEAK = -70  # これより弱いと、乱れの理由は電波の弱さとみる (dBm)
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.running = False
+        self.asked = 0
+        self.clear()
+
+    def clear(self):
+        self.started = time.monotonic()
+        self.online = None
+        self.sent = {"router": {}, "internet": {}}  # 番号ごとの [送った時刻, 往復 (ミリ秒) か None]
+        self.ever = set()  # 一度でも返事のあった相手。返事をしない設定のルーターもあるので、ない相手では決めない
+        self.reachable = None  # 外の返事が一度もないとき、代わりにつないでみた結果
+        self.traffic = []  # [時刻, 送信 kbps, 受信 kbps]
+        self.wifi = None
+
+    def read(self):
+        with self.lock:
+            self.asked = time.monotonic()
+            if not self.running:
+                self.running = True
+                self.clear()
+                threading.Thread(target=self.run, daemon=True).start()
+            return self.result(time.monotonic())
+
+    def run(self):
+        pings, route, last, turn = [], False, None, 0
+        try:
+            while time.monotonic() - self.asked < self.IDLE:
+                now = self.route()
+                if now != route:  # つなぎ先が変わった。前の数字は混ぜない
+                    self.stop(pings)
+                    route, last = now, None
+                    with self.lock:
+                        self.clear()
+                        self.online = bool(route)
+                    if route:
+                        pings = [self.ping("router", route[0], 0.2), self.ping("internet", self.OUTSIDE, 0.5)]
+                if route:
+                    last = self.count(route[1], last)
+                    if turn % 5 == 0:
+                        self.wifi = self.radio(route[1])
+                        if "internet" not in self.ever:
+                            self.reachable = self.reach()
+                turn += 1
+                time.sleep(1)
+        except Exception as e:
+            log(m(f"つながりを測れませんでした ({type(e).__name__})", f"Could not measure the connection ({type(e).__name__})", f"연결을 측정하지 못했습니다 ({type(e).__name__})", f"无法测量连接（{type(e).__name__}）", f"無法測量連線（{type(e).__name__}）"))
+        finally:
+            self.stop(pings)
+            self.running = False
+
+    def route(self):
+        """外へ出るときに通るルーターと、使う口。例: ("192.168.1.1", "wlan0")"""
+        found = re.search(r"^default via (\S+) dev (\S+)", output("ip", "-4", "route", "show", "default"), re.M)
+        return found.groups() if found else None
+
+    def ping(self, name, to, every):
+        process = subprocess.Popen(["ping", "-n", "-O", "-i", str(every), to], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   text=True, env={**os.environ, "LC_ALL": "C.UTF-8"})
+        threading.Thread(target=self.listen, args=(process, self.sent[name], name), daemon=True).start()
+        return process
+
+    def listen(self, process, sent, name):
+        for line in process.stdout:
+            number, took, now = re.search(r"icmp_seq=(\d+)", line), re.search(r"time=([\d.]+) ms", line), time.monotonic()
+            if not number:
+                continue
+            with self.lock:
+                if sent is not self.sent[name]:
+                    return
+                if took:
+                    self.ever.add(name)
+                    sent[int(number[1])] = [now - float(took[1]) / 1000, float(took[1])]
+                elif "no answer yet" in line:  # 遅れて届くこともある。届けば上で書き直す
+                    sent.setdefault(int(number[1]), [now, None])
+                for old in [n for n, (at, _) in sent.items() if now - at > self.HISTORY]:
+                    del sent[old]
+
+    def stop(self, pings):
+        for process in pings:
+            process.terminate()
+            process.wait()
+        pings.clear()
+
+    def count(self, device, last):
+        folder = Path("/sys/class/net", device, "statistics")
+        try:
+            now = (time.monotonic(), int((folder / "tx_bytes").read_text()), int((folder / "rx_bytes").read_text()))
+        except (OSError, ValueError):
+            return None
+        if last:
+            took = (now[0] - last[0]) * 125  # バイト/秒 から kbps へ
+            with self.lock:
+                self.traffic = [row for row in self.traffic if now[0] - row[0] <= self.HISTORY] + [[now[0], (now[1] - last[1]) / took, (now[2] - last[2]) / took]]
+        return now
+
+    def radio(self, device):
+        if not Path("/sys/class/net", device, "wireless").exists():
+            return None
+        text = output("/usr/sbin/iw", "dev", device, "link")
+        strength, send, receive = (re.search(rf"{key}: (-?[\d.]+)", text) for key in ("signal", "tx bitrate", "rx bitrate"))
+        return {"strength": int(float(strength[1])), "send": float(send[1]) if send else None, "receive": float(receive[1]) if receive else None} if strength else None
+
+    def reach(self):
+        try:
+            socket.create_connection((self.OUTSIDE, 443), timeout=2).close()
+            return True
+        except OSError:
+            return False
+
+    def result(self, now):
+        router, internet = (self.sum_up(name, now) for name in ("router", "internet"))
+        rows = [row for row in self.traffic if now - row[0] <= self.WINDOW]
+        send, receive = (round(sum(row[i] for row in rows) / len(rows)) if rows else None for i in (1, 2))
+        return {"state": self.judge(router, internet, now), "router": router, "internet": internet, "wifi": self.wifi,
+                "traffic": {"send": send, "receive": receive}}
+
+    def recent(self, name, now, window=WINDOW):
+        """[送った時刻, 往復] の並び。まだ待っている分は、待った長さがもう乱れなら、その長さで数える"""
+        rows = []
+        for at, took in list(self.sent[name].values()):
+            if now - at > window + self.LOST:
+                continue
+            if took is None and now - at < self.LOST:
+                took = (now - at) * 1000
+                if took < self.SLOW:
+                    continue
+            rows.append((at, took))
+        return sorted(rows)
+
+    def sum_up(self, name, now):
+        if name not in self.ever:
+            return None
+        rows = self.recent(name, now)
+        took = sorted(t for _, t in rows if t is not None)
+        if not rows:
+            return {"latency": None, "worst": None, "loss": 100}
+        return {"latency": round(took[len(took) // 2], 1) if took else None, "worst": round(took[-1], 1) if took else None,
+                "loss": round(100 * (len(rows) - len(took)) / len(rows), 1)}
+
+    def rough(self, name, now, slow):
+        """1 割より多くが slow より遅いか、なくなっている"""
+        rows = self.recent(name, now)
+        return not rows or sum(t is None or t > slow for _, t in rows) > len(rows) / 10
+
+    def judge(self, router, internet, now):
+        if self.online is False:
+            return "offline"
+        if now - self.started < 5:
+            return "measuring"
+        if router and self.rough("router", now, self.SLOW):
+            if self.wifi and self.wifi["strength"] <= self.WEAK:
+                return "weak"
+            return "busy" if self.own_fault("router", now) else "unstable"
+        if internet and self.rough("internet", now, self.SLOW + 100) or not internet and self.reachable is False:
+            return "busy" if internet and self.own_fault("internet", now) else "internet"
+        return "good"
+
+    def own_fault(self, name, now):
+        """送受信が多い秒ほど、いちばん速い返事まで遅いか。電波の乱れなら、一部だけが遅く、通信の量とは関係しない"""
+        rows, pairs = self.recent(name, now, self.HISTORY), []
+        for at, send, receive in list(self.traffic):
+            took = [t for sent, t in rows if t is not None and at - 1 < sent <= at]
+            if took:
+                pairs.append((send + receive, min(took)))
+        # 詰まりは通信が増えてから少し遅れてたまるので、3 秒ずつならして比べる
+        pairs = [[sum(column) / 3 for column in zip(*pairs[i:i + 3])] for i in range(len(pairs) - 2)]
+        if len(pairs) < 8 or max(amount for amount, _ in pairs) < 1000:
+            return False
+        try:
+            return statistics.correlation(*zip(*pairs)) > 0.6
+        except statistics.StatisticsError:  # どちらかがずっと同じ値
+            return False
+
+
+line = Line()
+
+
+def api_connection(own, asked):
+    return line.read()
+
+
 # 見るもの (GET) と、変えるもの (POST)
-READ = {"info": api_info, "network": api_network, "files": api_files, "screen": api_screen, "volume": api_volume}
+READ = {"info": api_info, "network": api_network, "connection": api_connection, "files": api_files, "screen": api_screen, "volume": api_volume}
 CHANGE = {"screen": api_screen, "volume": api_volume}
 
 
