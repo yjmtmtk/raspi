@@ -136,6 +136,8 @@ You only need the arrow keys and OK. You type with an on-screen keyboard, or wit
 
 It also shows the name of the device, the network, the IP address, the free space on the microSD, and whether there is a new version.
 
+**Connection** tells you how well the connection is working, such as a weak Wi-Fi signal or an unstable link to the router. The numbers below it are the round trips to the router and to the internet. It measures only while the settings page is open and updates every few seconds. It works even if [the API is not allowed](#from-a-site-on-the-internet).
+
 - Your page stays open behind the settings. Press Back to return to where you were. The settings also close after 5 minutes without a key press
 - **Screen off at night**: stops the video signal. Press a key to turn the screen on for 10 minutes. It does not turn off until the clock has been set from the internet
 - **Language**: changes the settings page, the how-to page, the power menu and the `kiosk` commands. Sites are also told that you prefer this language, from the next time they are opened. The first language is chosen in `make-sd.sh` or `setup.sh`

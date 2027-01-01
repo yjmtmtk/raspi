@@ -32,6 +32,7 @@ const DO = {
       ["バージョン", ["{0} に導入 / Chromium {1}", "2026-12-31", "156"]],
     ],
   }),
+  connection: () => ({ state: "good", router: { latency: 5.8, worst: 30.6, loss: 0 }, internet: { latency: 27.1, worst: 41.5, loss: 0 }, wifi: S.ssid ? { strength: -58 } : null }),
   volume: way => {
     if (way) { S.level = Math.max(0, Math.min(100, S.level + (way === "up" ? 5 : -5))); S.muted = false; tell("volume", S); }
     return { level: S.level, muted: S.muted };

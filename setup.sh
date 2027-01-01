@@ -2040,6 +2040,17 @@ WORDS = {
         "已更改语言。正在显示的网站将在下次打开时生效。", "已變更語言。正在顯示的網站將在下次開啟時生效。"],
     "名前": ["Name", "이름", "名称", "名稱"],
     "ネットワーク": ["Network", "네트워크", "网络", "網路"],
+    "つながりの調子": ["Connection", "연결 상태", "连接状况", "連線狀況"],
+    "測っています…": ["Measuring…", "측정 중…", "正在测量…", "正在測量…"],
+    "良好": ["Good", "양호", "良好", "良好"],
+    "Wi-Fi の電波が弱い": ["Weak Wi-Fi signal", "Wi-Fi 신호가 약함", "Wi-Fi 信号弱", "Wi-Fi 訊號弱"],
+    "ルーターとの間が不安定": ["Unstable link to the router", "공유기와의 연결이 불안정함", "与路由器的连接不稳定", "與路由器的連線不穩定"],
+    "この端末の通信で混んでいる": ["Busy with this device's own traffic", "이 기기의 통신으로 혼잡함", "本设备的通信量过大", "本裝置的通訊量過大"],
+    "ルーターより先が不安定": ["Unstable beyond the router", "공유기 너머의 연결이 불안정함", "路由器以外的网络不稳定", "路由器以外的網路不穩定"],
+    "{0}（電波 {1} dBm）": ["{0} (signal {1} dBm)", "{0} (신호 {1} dBm)", "{0}（信号 {1} dBm）", "{0}（訊號 {1} dBm）"],
+    "ルーター {0} / 外 {1}": ["Router {0} / Internet {1}", "공유기 {0} / 인터넷 {1}", "路由器 {0} / 互联网 {1}", "路由器 {0} / 網際網路 {1}"],
+    "{0} ms（最大 {1}）": ["{0} ms (max {1})", "{0} ms (최대 {1})", "{0} ms（最大 {1}）", "{0} ms（最大 {1}）"],
+    "返事なし": ["no answer", "응답 없음", "无响应", "無回應"],
     "{0}（電波 {1}%）": ["{0} (signal {1}%)", "{0} (신호 {1}%)", "{0}（信号 {1}%）", "{0}（訊號 {1}%）"],
     "有線 LAN": ["Wired LAN", "유선 LAN", "有线网络", "有線網路"],
     "つながっていません": ["Not connected", "연결되지 않음", "未连接", "未連線"],
@@ -2981,6 +2992,7 @@ ACTIONS = {
     "update": update,
     "step": update_step,
     "latest": latest,
+    "connection": lambda: browser.line.read(),
     "api": set_api,
     "clear": clear,
     "reset": reset,
@@ -3155,10 +3167,11 @@ EOF
   .list span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre }
   .list span + span { color: #9fe0ff; flex: none; max-width: 72% }
   .list button:focus span + span { color: #24506b }
-  dl { flex: 1; align-self: flex-start; background: #1b232e; border-radius: 1.6vmin; padding: 2.6vmin 3.2vmin; min-width: 0 }
+  dl { flex: 1; align-self: flex-start; background: #1b232e; border-radius: 1.6vmin; padding: 2vmin 3.2vmin; min-width: 0; font-size: 2.7vmin; line-height: 1.4 }
   @media (orientation: portrait) { dl { flex: none; align-self: stretch } }
-  dt { color: #ffd479; font-size: 2.3vmin }
-  dd { margin-bottom: 1.2vmin; overflow-wrap: anywhere }
+  dt { color: #ffd479; font-size: 2.2vmin }
+  dd { margin-bottom: .8vmin; overflow-wrap: anywhere }
+  dd:has(+ dd) { margin-bottom: 0 }
   .type { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1.2vmin }
   output { display: block; background: #000; border-radius: 1vmin; padding: 1.4vmin 2vmin; margin-bottom: 1vmin; font: 3.6vmin/1.4 monospace; min-height: 1.4em; overflow-wrap: anywhere; white-space: pre-wrap }
   output::after { content: "|"; color: #ffd479 }
@@ -3223,6 +3236,9 @@ async function home(message = "", bad, focus = 1) {
   for (const [name, value] of s.info || []) info.append(el("dt", name), el("dd", value));
   const version = el("dd", newest || "確かめています…");
   info.append(el("dt", "更新"), version);
+  const health = el("dd", "測っています…"), speed = el("dd", "");
+  info.children[3]?.after(el("dt", "つながりの調子"), health, speed); // ネットワークの次
+  watch(health, speed);
   newest || ask("latest").then(r => version.textContent = t(newest = r.text || r.error));
   const change = async way => {
     const v = await ask("volume", way);
@@ -3242,6 +3258,21 @@ async function home(message = "", bad, focus = 1) {
   screen("設定", close, menu, info);
   note(message || "矢印で選び、決定で開きます。「戻る」で 1 つ前に戻ります。", bad);
   menu.children[focus].focus();
+}
+
+const STATES = { good: "良好", weak: "Wi-Fi の電波が弱い", unstable: "ルーターとの間が不安定", busy: "この端末の通信で混んでいる",
+  internet: "ルーターより先が不安定", offline: "つながっていません", measuring: "測っています…" };
+
+// つながりの調子。この画面を出している間だけ、測り続ける
+async function watch(health, speed) {
+  const trip = r => r && r.latency !== null ? ["{0} ms（最大 {1}）", Math.round(r.latency), Math.round(r.worst)] : "返事なし";
+  do {
+    const r = await ask("connection");
+    if (r.error) return health.textContent = t(r.error);
+    health.textContent = t(r.wifi ? ["{0}（電波 {1} dBm）", STATES[r.state], r.wifi.strength] : STATES[r.state]);
+    speed.textContent = r.router || r.internet ? t(["ルーター {0} / 外 {1}", trip(r.router), trip(r.internet)]) : "";
+    await new Promise(done => setTimeout(done, 2000));
+  } while (health.isConnected);
 }
 
 const LANGS = { ja: "日本語", en: "English", ko: "한국어", "zh-Hans": "简体中文", "zh-Hant": "繁體中文" };
