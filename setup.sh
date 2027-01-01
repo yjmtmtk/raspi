@@ -1780,7 +1780,6 @@ write_screen() {
 kiosk screen        いまの画面の大きさと倍率を見る
 kiosk screen fhd    フル HD で出す (標準)。出せない画面には、その画面の大きさに縮めて出す
 kiosk screen 4k     4K の画面には 4K の細かさで出す。4K でない画面では fhd と同じ
-kiosk screen zoom 125    文字や絵を 125% の大きさにする (50 から 300。標準は 100)。その分、ページに入る量は減る
 """
 
 import ctypes
@@ -1859,18 +1858,17 @@ def pick(modes, real, choice):
     return best(WIDTH, HEIGHT, known) or max(known, key=lambda m: (known[m], m[0] * m[1], -abs(m[2] - 60000)))
 
 
-def scale_for(width, height, zoom):
+def scale_for(width, height):
     """ページに 1920x1080 以上が入る、いちばん大きい倍率。Sway が扱える 1/120 きざみにする"""
-    return math.floor(min(width / WIDTH, height / HEIGHT) * zoom / 100 * 120 + 1e-6) / 120
+    return math.floor(min(width / WIDTH, height / HEIGHT) * 120 + 1e-6) / 120
 
 
 def read_choice():
-    """選んである (細かさ, 文字の大きさ)"""
+    """選んである細かさ。以前の版が後ろに書いた文字の大きさは、読み飛ばす"""
     try:
-        size, zoom = (CHOICE.read_text().split() + ["100"])[:2]
-        return size, int(zoom)
-    except (OSError, ValueError):
-        return "fhd", 100
+        return CHOICE.read_text().split()[0]
+    except (OSError, IndexError):
+        return "fhd"
 
 
 def sway(*args):
@@ -1899,14 +1897,14 @@ tried = {}
 
 
 def adjust():
-    choice, zoom = read_choice()
+    choice = read_choice()
     for output in outputs():
         name, now = output["name"], output["current_mode"]
         modes = [(m["width"], m["height"], m["refresh"]) for m in output["modes"]]
         mode = pick(modes, real_modes(name), choice)
         if mode is None:
             continue
-        scale = scale_for(*mode[:2], zoom)
+        scale = scale_for(*mode[:2])
         if (now["width"], now["height"], now["refresh"]) == mode and abs(output["scale"] - scale) < 0.001:
             tried.pop(name, None)
             continue
@@ -1941,11 +1939,7 @@ match sys.argv[1:]:
     case []:
         show()
     case ["4k" | "fhd" as choice]:
-        CHOICE.write_text(f"{choice} {read_choice()[1]}\n")
-        adjust()
-        show()
-    case ["zoom", percent] if percent.isdecimal() and 50 <= int(percent) <= 300:
-        CHOICE.write_text(f"{read_choice()[0]} {int(percent)}\n")
+        CHOICE.write_text(f"{choice}\n")
         adjust()
         show()
     case ["watch"]:  # Sway から動かす。画面をつなぎ替えたら合わせ直す
@@ -1958,7 +1952,6 @@ match sys.argv[1:]:
             "": m("いまの画面の大きさと倍率を見る", "Show the current resolution and scale", "현재 화면 크기와 배율 보기", "查看当前的分辨率和缩放", "查看目前的解析度和縮放"),
             "fhd": m("フル HD で出す (標準)", "Full HD (default)", "풀 HD로 출력 (기본)", "以全高清输出（默认）", "以 Full HD 輸出（預設）"),
             "4k": m("4K の画面には 4K で出す", "4K, if the screen supports it", "4K 화면이면 4K로 출력", "屏幕支持时以 4K 输出", "螢幕支援時以 4K 輸出"),
-            "zoom 125": m("文字や絵の大きさ (50 から 300。標準は 100)", "Size of text and images (50 to 300, default 100)", "글자와 그림 크기 (50~300, 기본 100)", "文字和图片的大小（50 到 300，默认 100）", "文字和圖片的大小（50 到 300，預設 100）"),
         }.items()))
 EOF
 }
@@ -2074,7 +2067,7 @@ WORDS = {
     "使えません": ["Not available", "사용할 수 없음", "不可用", "無法使用"],
     "◀ 消音中 {0}% ▶": ["◀ Muted {0}% ▶", "◀ 음소거 {0}% ▶", "◀ 静音 {0}% ▶", "◀ 靜音 {0}% ▶"],
     "画面": ["Display", "화면", "屏幕", "螢幕"],
-    "{0}・{1}・文字 {2}%": ["{0}, {1}, text {2}%", "{0} · {1} · 글자 {2}%", "{0}・{1}・文字 {2}%", "{0}・{1}・文字 {2}%"],
+    "{0}・{1}": ["{0}, {1}", "{0} · {1}", "{0}・{1}", "{0}・{1}"],
     "本体": ["System", "기기", "本机", "本機"],
     "更新・再起動・電源・データ": ["Update, power, data", "업데이트 · 전원 · 데이터", "更新・重启・电源・数据", "更新・重新啟動・電源・資料"],
     "言語 / Language": ["Language", "언어 / Language", "语言 / Language", "語言 / Language"],
@@ -2116,12 +2109,10 @@ WORDS = {
     "フル HD": ["Full HD", "풀 HD", "全高清", "Full HD"],
     "フル HD（標準）": ["Full HD (default)", "풀 HD (기본)", "全高清（默认）", "Full HD（預設）"],
     "4K（対応する画面だけ）": ["4K (if the screen supports it)", "4K (지원하는 화면만)", "4K（仅限支持的屏幕）", "4K（僅限支援的螢幕）"],
-    "100%（標準）": ["100% (default)", "100% (기본)", "100%（默认）", "100%（預設）"],
     "いまここ": ["Current", "현재", "当前", "目前"],
     "向き": ["Orientation", "방향", "方向", "方向"],
     "画面の向き": ["Orientation", "화면 방향", "屏幕方向", "螢幕方向"],
     "解像度": ["Resolution", "해상도", "分辨率", "解析度"],
-    "文字の大きさ": ["Text size", "글자 크기", "文字大小", "文字大小"],
     "夜に画面を消す": ["Turn screen off at night", "밤에 화면 끄기", "夜间关闭屏幕", "夜間關閉螢幕"],
     "しない": ["Off", "안 함", "关闭", "關閉"],
     "{0} から {1} まで": ["{0} to {1}", "{0}부터 {1}까지", "{0} 至 {1}", "{0} 至 {1}"],
@@ -2169,8 +2160,8 @@ WORDS = {
     "出荷時の状態に戻す": ["Factory reset", "공장 초기화", "恢复出厂设置", "恢復原廠設定"],
     "出荷時の状態に戻しますか？": ["Factory reset?", "공장 초기화할까요?", "要恢复出厂设置吗？", "要恢復原廠設定嗎？"],
     "消して再起動する": ["Erase and restart", "삭제하고 다시 시작", "清除并重启", "清除並重新啟動"],
-    "消えるもの: 開くページの URL、登録した Wi-Fi、ページのログイン状態、解像度・文字の大きさ・夜の設定・音量\n残るもの: 名前、言語、画面の向き、public_html の中身\n消したものは、元に戻せません。": [
-        "Removed: page URLs, saved Wi-Fi, logins, resolution, text size, night setting, volume\nKept: name, language, orientation, files in public_html\nThis cannot be undone.",
+    "消えるもの: 開くページの URL、登録した Wi-Fi、ページのログイン状態、解像度・夜の設定・音量\n残るもの: 名前、言語、画面の向き、public_html の中身\n消したものは、元に戻せません。": [
+        "Removed: page URLs, saved Wi-Fi, logins, resolution, night setting, volume\nKept: name, language, orientation, files in public_html\nThis cannot be undone.",
         "삭제: 페이지 URL, 저장한 Wi-Fi, 로그인 상태, 해상도·글자 크기·야간 설정·음량\n유지: 이름, 언어, 화면 방향, public_html의 내용\n삭제한 내용은 되돌릴 수 없습니다.",
         "清除：页面 URL、已保存的 Wi-Fi、登录状态、分辨率、文字大小、夜间设置、音量\n保留：名称、语言、屏幕方向、public_html 的内容\n清除后无法恢复。",
         "清除：頁面 URL、已儲存的 Wi-Fi、登入狀態、解析度、文字大小、夜間設定、音量\n保留：名稱、語言、螢幕方向、public_html 的內容\n清除後無法復原。"],
@@ -2849,10 +2840,9 @@ def rotation():
 
 def screen_choice():
     try:
-        size, zoom = ((Path.home() / ".config/kiosk-screen").read_text().split() + ["100"])[:2]
-    except (OSError, ValueError):
-        size, zoom = "fhd", "100"
-    return size, zoom
+        return (Path.home() / ".config/kiosk-screen").read_text().split()[0]
+    except (OSError, IndexError):
+        return "fhd"
 
 
 def status():
@@ -2868,8 +2858,7 @@ def status():
         "urls": run("sudo", "-n", f"{LIB}/system", "urls").stdout.splitlines(),
         "volume": volume(),
         "rotate": rotation(),
-        "size": screen_choice()[0],
-        "zoom": screen_choice()[1],
+        "size": screen_choice(),
         "night": night(),
         "info": [
             ["名前", f"{os.uname().nodename}.local"],
@@ -2899,7 +2888,7 @@ def put_screen(kind, value):
     if kind == "rotate":
         run("swaymsg", f"output * transform {value}")
     else:
-        run(f"{LIB}/screen", *(["zoom", value] if kind == "zoom" else [value]))
+        run(f"{LIB}/screen", value)
 
 
 def try_screen(kind, value):
@@ -2908,7 +2897,7 @@ def try_screen(kind, value):
     undo_screen()
     revert = threading.Timer(KEEP_WITHIN, undo_screen)
     revert.kind, revert.value = kind, value
-    revert.old = {"rotate": rotation(), "size": screen_choice()[0], "zoom": screen_choice()[1]}[kind]
+    revert.old = {"rotate": rotation(), "size": screen_choice()}[kind]
     revert.daemon = True
     put_screen(kind, value)
     revert.start()
@@ -3296,7 +3285,7 @@ async function home(message = "", bad, focus = 1) {
     ["Wi-Fi", "選ぶ", networks],
     ["開くページ", s.site, () => site(s)],
     ["音量", s.volume ? level(s.volume) : "", null, change],
-    ["画面", ["{0}・{1}・文字 {2}%", TURNS[s.rotate], SIZES[s.size], s.zoom], () => display(s)],
+    ["画面", ["{0}・{1}", TURNS[s.rotate], SIZES[s.size]], () => display(s)],
     ["本体", "更新・再起動・電源・データ", () => machine(s)],
     ["言語 / Language", LANGS[document.documentElement.lang], languages],
   ]);
@@ -3344,7 +3333,7 @@ function display(s, focus = 1) {
   const choose = (title, kind, choices, at) => () => {
     const from = () => display(s, at);
     const menu = list([["← 戻る", "", from], ...Object.entries(choices).map(([value, name]) =>
-      [name, value === s[kind] ? "いまここ" : "", async () => { if (value === s[kind]) from(); else { await ask("try", kind, value); check(() => again(at), kind === "zoom" ? value : 100); } }])]);
+      [name, value === s[kind] ? "いまここ" : "", async () => { if (value === s[kind]) from(); else { await ask("try", kind, value); check(() => again(at)); } }])]);
     screen(title, from, menu);
     menu.children[1 + Math.max(0, [...menu.children].slice(1).findIndex(b => b.lastChild.textContent))].focus();
   };
@@ -3352,21 +3341,18 @@ function display(s, focus = 1) {
     ["← 戻る", "", up],
     ["向き", TURNS[s.rotate], choose("画面の向き", "rotate", TURNS, 1)],
     ["解像度", SIZES[s.size], choose("解像度", "size", { fhd: "フル HD（標準）", "4k": "4K（対応する画面だけ）" }, 2)],
-    ["文字の大きさ", `${s.zoom}%`, choose("文字の大きさ", "zoom", { 75: "75%", 100: "100%（標準）", 125: "125%", 150: "150%", 200: "200%" }, 3)],
-    ["夜に画面を消す", s.night ? ["{0} から {1} まで", ...s.night] : "しない", () => dark(s.night, () => again(4))],
+    ["夜に画面を消す", s.night ? ["{0} から {1} まで", ...s.night] : "しない", () => dark(s.night, () => again(3))],
   ]);
   screen("画面", up, menu);
   note("変えた後に映らなくなっても、15 秒で元に戻ります。");
   menu.children[focus].focus();
 }
 
-// zoom: 設定ページの文字はいつも同じ大きさなので、この画面だけは選んだ大きさで見せる
-function check(next, zoom) {
+function check(next) {
   let left = 15;
   const stop = what => async () => { clearInterval(timer); const r = await ask(what); await next(); if (r.error) note(r.error, true); };
   const menu = list([["このままにする", "", stop("keep")], ["元に戻す", "", stop("back")]]);
   screen("見えていますか？", stop("back"), menu);
-  menu.style.fontSize = `${zoom}%`;
   const count = () => note(["{0} 秒で元に戻ります。", left]);
   const timer = setInterval(() => { if (--left > 0) count(); else stop("back")(); }, 1000);
   count();
@@ -3404,7 +3390,7 @@ function machine(s, focus = 1) {
     ["電源を切る", "", () => sure("電源を切りますか？", "電源を切る", "", here(3), () => power("poweroff", "電源を切っています…", here(3)))],
     ["ブラウザのデータを消す", "", () => data(here(4))],
     ["出荷時の状態に戻す", "", () => sure("出荷時の状態に戻しますか？", "消して再起動する",
-      "消えるもの: 開くページの URL、登録した Wi-Fi、ページのログイン状態、解像度・文字の大きさ・夜の設定・音量\n残るもの: 名前、言語、画面の向き、public_html の中身\n消したものは、元に戻せません。", here(5),
+      "消えるもの: 開くページの URL、登録した Wi-Fi、ページのログイン状態、解像度・夜の設定・音量\n残るもの: 名前、言語、画面の向き、public_html の中身\n消したものは、元に戻せません。", here(5),
       () => power("reset", "消しています…", here(5)))],
   ]);
   screen("本体", up, menu);
