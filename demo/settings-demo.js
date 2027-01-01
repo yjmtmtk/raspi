@@ -14,7 +14,6 @@ const setUrl = url => {
   if (S.url) S.urls = [S.url, ...S.urls.filter(old => old !== S.url && old !== url)].slice(0, 5);
   S.urls = S.urls.filter(old => old !== url);
   S.url = url;
-  S.api = false;
 };
 const back = () => { if (trial) { clearTimeout(trial.timer); S[trial.kind] = trial.old; if (trial.kind === "rotate") tell("rotate", trial.old); trial = null; } return {}; };
 
@@ -22,7 +21,7 @@ const DO = {
   speak: () => ({ lang: S.lang, words: TV.words[S.lang] || {} }),
   lang: lang => { S.lang = lang; tell("state", S); return { here: !S.url, ...DO.speak() }; },
   status: async () => (await wait(250), {
-    site: host(S.url), api: S.url ? S.api : null, urls: S.urls, volume: DO.volume(), rotate: S.rotate, size: S.size, zoom: S.zoom, night: S.night,
+    site: host(S.url), api: S.api, urls: S.urls, volume: DO.volume(), rotate: S.rotate, size: S.size, zoom: S.zoom, night: S.night,
     info: [
       ["名前", "kiosk-1a2b3c.local"],
       ["ネットワーク", S.ssid ? ["{0}（電波 {1}%）", S.ssid, 82] : "有線 LAN"],

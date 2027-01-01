@@ -541,7 +541,7 @@ CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 # 見張りに使う DevTools は、既定のプロファイルでは使えない
 PROFILE = CONFIG / "kiosk-chromium"
 CLEAR = CONFIG / "kiosk-clear"  # 設定ページが置く。次に開く前に、ブラウザのデータを消す (all は全部、cache はキャッシュだけ)
-API = CONFIG / "kiosk-api"  # 設定ページで API を許可したサイト。例: https://example.com
+API = CONFIG / "kiosk-api"  # 設定ページで、開いたサイトに API を許可すると置く。中身は all (前の版ではサイトの名前)
 SCREEN = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "kiosk-screen-asked"  # API で頼まれた画面の on / off。settings が見る
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / PROFILE.name  # Chromium がキャッシュを置く場所
 
@@ -703,13 +703,25 @@ def site_of(url):
     return f"{parts.scheme}://{host}" if parts.scheme in ("http", "https") else None
 
 
-def allowed_site():
-    """API を使ってよい外のサイト。いま開くことになっているサイトで、設定ページで許可したものだけ"""
+def allowed():
+    """外のサイトに API を使わせるか。前の版での許可は、そのサイトを開く間だけ生きる"""
     try:
-        site = API.read_text().strip()
+        text = API.read_text().strip()
     except OSError:
-        return None
-    return site if site == site_of(read_url()) else None
+        return False
+    return text == "all" or text == site_of(read_url())
+
+
+shown = None  # いま画面に開いているサイト。見張りが、ページが変わるたびに書き換える
+
+
+def on_screen(site):
+    """画面に開いているサイトか。開いた直後は、見張りに知らせが届くまで少し待つ"""
+    for _ in range(6):
+        if site == shown:
+            return True
+        time.sleep(0.05)
+    return False
 
 
 class Refused(Exception):
@@ -745,6 +757,8 @@ def api_network(own, asked):
 
 
 def api_files(own, asked):
+    if not own:
+        raise Refused(403, m("外のサイトには見せません", "Not available to other sites", "외부 사이트에는 알리지 않습니다", "不向外部网站提供", "不向外部網站提供"))
     top = PUBLIC.resolve()
     folder = (top / asked.get("path", "").strip("/")).resolve()
     if not folder.is_relative_to(top) or not folder.is_dir():
@@ -1003,14 +1017,14 @@ class Pages(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
     def caller(self):
-        """API を呼んだのは、自分のページ (own) か、許可したサイト (site) か。どちらでもなければ None"""
+        """API を呼んだのは、自分のページ (own) か、許可された外のサイト (site) か。どちらでもなければ None"""
         if self.headers.get("Host") != f"localhost:{PORT}":
             return None
         # この 2 つはブラウザが付け、ページからは偽れない。埋め込みの広告などは、そのサイト自身の名前になる
         if self.headers.get("Sec-Fetch-Site") == "same-origin":
             return "own"
         origin = self.headers.get("Origin")
-        return "site" if origin and origin == allowed_site() else None
+        return "site" if origin and allowed() and on_screen(origin) else None
 
     def reply(self, status, result=None):
         text = json.dumps(result, ensure_ascii=False).encode() if result is not None else b""
@@ -1060,8 +1074,17 @@ class Pages(http.server.SimpleHTTPRequestHandler):
     def do_OPTIONS(self):  # 外のサイトが変える前に、ブラウザがしてくる問い合わせ
         self.reply(204 if self.caller() else 403)
 
+    def outsider(self):
+        """ほかのサイトが、中のファイルを埋め込もうとしているか。リンクをたどって開くのはよい"""
+        if self.headers.get("Host") != f"localhost:{PORT}":
+            return True
+        return self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none") and self.headers.get("Sec-Fetch-Dest") != "document"
+
     def send_head(self):
         self.left = None
+        if self.outsider():
+            self.send_error(403)
+            return None
         path = self.translate_path(self.path)
         if Path(path) == PUBLIC and not any(Path(path, name).is_file() for name in self.index_pages):
             text = welcome()
@@ -1181,6 +1204,7 @@ class Browser:
         )
         os.close(to_child)
         os.close(from_child)
+        self.show(url)
         self.buffer = b""
         self.next_id = 0
         self.session = None
@@ -1195,6 +1219,11 @@ class Browser:
             ends.append(fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 10))
             os.close(fd)
         return ends
+
+    @staticmethod
+    def show(url):
+        global shown
+        shown = site_of(url)
 
     def receive(self, timeout):
         """届いたものを 1 つ返す。時間切れなら None"""
@@ -1216,6 +1245,8 @@ class Browser:
             self.dialog = True
         elif method == "Page.javascriptDialogClosed":
             self.dialog = False
+        elif method == "Page.frameNavigated" and message.get("sessionId") == self.session and "parentId" not in message["params"]["frame"]:
+            self.show(message["params"]["frame"]["url"])
         elif method == "Target.attachedToTarget" and message["params"]["targetInfo"]["type"] == "iframe":
             self.guard(message["params"]["sessionId"])  # ほかのサイトのページが、中に埋め込まれている
         elif method == "Target.detachedFromTarget" and message["params"].get("sessionId") == self.session:
@@ -1273,7 +1304,9 @@ class Browser:
         answer = self.call("Runtime.evaluate", {"expression": "location.href", "returnByValue": True}, self.session)
         if answer is None:
             return None
-        return answer.get("result", {}).get("result", {}).get("value") or ""
+        address = answer.get("result", {}).get("result", {}).get("value") or ""
+        self.show(address)  # つなぐ前に移っていたときのため
+        return address
 
     def stop(self):
         # 設定を書き終える時間を与え、それでも残れば強制的に止める
@@ -1350,16 +1383,15 @@ def main():
     while sway_alive():
         started = time.monotonic()
         home = read_url()  # kiosk url で変わっていれば、新しい方を開く
-        site = allowed_site()
-        if home == LOCAL or site:
+        api = allowed()
+        if home == LOCAL or api:
             serve_pages()
         prepare_profile()
         browser = Browser(with_ip(home))
         try:
-            # 外のサイトが localhost を呼ぶと、ブラウザが画面で許可を求める。ここで答えておき、出さないようにする
-            if home != LOCAL and site_of(home):
-                browser.call("Browser.setPermission", {"permission": {"name": "loopback-network"},
-                                                       "setting": "granted" if site else "denied", "origin": site_of(home)})
+            # 外のサイトが localhost を呼ぶと、ブラウザが画面で許可を求める。ここで答えておき、出さないようにする。
+            # origin を書かなければ、どのサイトにも効く
+            browser.call("Browser.setPermission", {"permission": {"name": "loopback-network"}, "setting": "granted" if api else "denied"})
             reason = watch(browser, home)
         except Gone:
             reason = m("ブラウザが終わりました", "The browser closed", "브라우저가 종료되었습니다", "浏览器已退出", "瀏覽器已結束")
@@ -2146,18 +2178,18 @@ WORDS = {
     "前に開いていたページも選べます。": ["You can also choose a page you used before.", "이전에 연 페이지도 고를 수 있습니다.", "也可以选择以前打开过的页面。", "也可以選擇以前開啟過的頁面。"],
     "このページを開く": ["Open this page", "이 페이지 열기", "打开此页面", "開啟此頁面"],
     "一覧から消す": ["Remove from the list", "목록에서 삭제", "从列表中删除", "從清單中刪除"],
-    "このサイトに API を許可する": ["Allow this site to use the API", "이 사이트에 API 허용", "允许此网站使用 API", "允許此網站使用 API"],
+    "開いたサイトに本体の情報と操作を許可": ["Let sites use device info and controls", "연 사이트에 기기 정보와 조작 허용", "允许打开的网站使用设备信息和控制", "允許開啟的網站使用裝置資訊和控制"],
     "する": ["On", "사용", "开启", "開啟"],
-    "このサイトに API を許可しますか？": ["Allow this site to use the API?", "이 사이트에 API를 허용할까요?", "要允许此网站使用 API 吗？", "要允許此網站使用 API 嗎？"],
+    "本体の情報と操作を、開いたサイトに許可しますか？": ["Let sites use device info and controls?", "연 사이트에 기기 정보와 조작을 허용할까요?", "要允许打开的网站使用设备信息和控制吗？", "要允許開啟的網站使用裝置資訊和控制嗎？"],
     "許可する": ["Allow", "허용", "允许", "允許"],
-    "{0}\n見られるもの: 端末の名前、温度、空き容量、つながり方、public_html のファイルの一覧\n変えられるもの: 画面のオン・オフ、音量\nWi-Fi の名前は見せません。許可すると、ページを開き直します。": [
-        "{0}\nIt can see: device name, temperature, free space, connection type, list of files in public_html\nIt can change: screen on/off, volume\nThe Wi-Fi name is not shared. The page is reopened.",
-        "{0}\n볼 수 있는 것: 기기 이름, 온도, 여유 공간, 연결 방식, public_html의 파일 목록\n바꿀 수 있는 것: 화면 켜기/끄기, 음량\nWi-Fi 이름은 알리지 않습니다. 허용하면 페이지를 다시 엽니다.",
-        "{0}\n可以查看：设备名称、温度、可用空间、连接方式、public_html 的文件列表\n可以更改：屏幕开关、音量\n不会提供 Wi-Fi 名称。允许后会重新打开页面。",
-        "{0}\n可以查看：裝置名稱、溫度、可用空間、連線方式、public_html 的檔案清單\n可以變更：螢幕開關、音量\n不會提供 Wi-Fi 名稱。允許後會重新開啟頁面。"],
-    "API の許可をやめますか？": ["Stop allowing the API?", "API 허용을 해제할까요?", "要停止允许 API 吗？", "要停止允許 API 嗎？"],
+    "使えるのは、画面に開いているサイトです。URL を変えても、許可したままです。\n見られるもの: 端末の名前、温度、空き容量、つながり方と調子\n変えられるもの: 画面のオン・オフ、音量\nWi-Fi の名前と、microSD に入れたファイルは見せません。許可すると、ページを開き直します。": [
+        "Any site shown on the screen can use them, even after you change the URL.\nSites can see: device name, temperature, free space, connection type and quality\nSites can change: screen on/off, volume\nThe Wi-Fi name and your files on the microSD are not shared. The page is reopened.",
+        "화면에 열린 사이트가 쓸 수 있습니다. URL을 바꿔도 계속 허용됩니다.\n볼 수 있는 것: 기기 이름, 온도, 여유 공간, 연결 방식과 상태\n바꿀 수 있는 것: 화면 켜기/끄기, 음량\nWi-Fi 이름과 microSD에 넣은 파일은 알리지 않습니다. 허용하면 페이지를 다시 엽니다.",
+        "屏幕上打开的网站都可以使用。更改 URL 后仍然允许。\n可以查看：设备名称、温度、可用空间、连接方式和状况\n可以更改：屏幕开关、音量\n不会提供 Wi-Fi 名称和 microSD 中的文件。允许后会重新打开页面。",
+        "螢幕上開啟的網站都可以使用。變更 URL 後仍然允許。\n可以查看：裝置名稱、溫度、可用空間、連線方式和狀況\n可以變更：螢幕開關、音量\n不會提供 Wi-Fi 名稱和 microSD 中的檔案。允許後會重新開啟頁面。"],
+    "本体の情報と操作の許可をやめますか？": ["Stop letting sites use device info and controls?", "기기 정보와 조작 허용을 해제할까요?", "要停止允许使用设备信息和控制吗？", "要停止允許使用裝置資訊和控制嗎？"],
     "許可をやめる": ["Stop allowing", "허용 해제", "停止允许", "停止允許"],
-    "このサイトのページを開き直します。": ["The page is reopened.", "페이지를 다시 엽니다.", "会重新打开页面。", "會重新開啟頁面。"],
+    "いつものページを開き直します。": ["The page is reopened.", "페이지를 다시 엽니다.", "会重新打开页面。", "會重新開啟頁面。"],
     "変えています…": ["Changing…", "변경하는 중…", "正在更改…", "正在變更…"],
     # Wi-Fi
     "強": ["strong", "강함", "强", "強"],
@@ -2817,7 +2849,7 @@ def status():
     return {
         # 招待リンクのような秘密を含むことがあるので、サイトの名前だけを出す
         "site": "microSD の中のページ" if url == browser.LOCAL else urlsplit(url).hostname or "file",
-        "api": browser.allowed_site() is not None if url != browser.LOCAL and browser.site_of(url) else None,
+        "api": browser.allowed(),
         "urls": run("sudo", "-n", f"{LIB}/system", "urls").stdout.splitlines(),
         "volume": volume(),
         "rotate": rotation(),
@@ -2941,9 +2973,9 @@ def reopen():
 
 
 def set_api(on):
-    """いま開いているサイトに、API を使わせるか"""
+    """開いたサイトに、API を使わせるか"""
     if on:
-        browser.API.write_text(browser.site_of(browser.read_url()) + "\n")
+        browser.API.write_text("all\n")
     else:
         browser.API.unlink(missing_ok=True)
     reopen()
@@ -3410,7 +3442,7 @@ function site(s) {
     ["← 戻る", "", up],
     ["URL を入れる", "", () => keyboard("開くページの URL", "https://", () => site(s), save, ["www.", ".com", ".jp", "https://"])],
     ["microSD の中のページを開く", "", () => save("-")],
-    s.api !== null && ["このサイトに API を許可する", s.api ? "する" : "しない", api],
+    ["開いたサイトに本体の情報と操作を許可", s.api ? "する" : "しない", api],
     ...s.urls.map((url, i) => [url, "", () => old(url, i + 1)]),
   ]);
   screen("開くページ", up, menu);
@@ -3419,8 +3451,8 @@ function site(s) {
 
   function api() {
     const set = on => async () => { await ask("api", on); close(); };
-    if (s.api) sure("API の許可をやめますか？", "許可をやめる", "このサイトのページを開き直します。", () => site(s), set(false));
-    else sure("このサイトに API を許可しますか？", "許可する", ["{0}\n見られるもの: 端末の名前、温度、空き容量、つながり方、public_html のファイルの一覧\n変えられるもの: 画面のオン・オフ、音量\nWi-Fi の名前は見せません。許可すると、ページを開き直します。", s.site], () => site(s), set(true));
+    if (s.api) sure("本体の情報と操作の許可をやめますか？", "許可をやめる", "いつものページを開き直します。", () => site(s), set(false));
+    else sure("本体の情報と操作を、開いたサイトに許可しますか？", "許可する", "使えるのは、画面に開いているサイトです。URL を変えても、許可したままです。\n見られるもの: 端末の名前、温度、空き容量、つながり方と調子\n変えられるもの: 画面のオン・オフ、音量\nWi-Fi の名前と、microSD に入れたファイルは見せません。許可すると、ページを開き直します。", () => site(s), set(true));
   }
 
   function old(url, number) {
