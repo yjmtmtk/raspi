@@ -546,6 +546,7 @@ write_browser() {
 #!/usr/bin/python3 -I
 """指定 URL を Chromium の全画面で開き、落ちたり固まったりしたら開き直す (Sway の中で動く)"""
 
+import errno
 import fcntl
 import functools
 import hashlib
@@ -564,6 +565,7 @@ import ssl
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -832,6 +834,8 @@ def api_files(own, asked):
         raise Refused(403, m("外のサイトには見せません", "Not available to other sites", "외부 사이트에는 알리지 않습니다", "不向外部网站提供", "不向外部網站提供"))
     top = PUBLIC.resolve()
     folder = (top / asked.get("path", "").strip("/")).resolve()
+    if folder == top / DATA and not folder.exists():
+        return {"files": [], "free": room()}  # まだ何も書いていない
     if not folder.is_relative_to(top) or not folder.is_dir():
         raise Refused(404, m("そのフォルダーはありません", "There is no such folder", "그런 폴더가 없습니다", "没有该文件夹", "沒有該資料夾"))
     files = []
@@ -839,10 +843,119 @@ def api_files(own, asked):
         # Mac と Windows が自分で作るものは出さない
         if path.name.startswith(".") or path.name == "System Volume Information":
             continue
-        about = path.stat()
-        files.append({"name": path.name, "folder": path.is_dir(), "url": "/" + quote(str(path.relative_to(top))) + "/" * path.is_dir(),
-                      "type": None if path.is_dir() else mimetypes.guess_type(path.name)[0], "size": about.st_size, "modified": int(about.st_mtime)})
-    return {"files": files}
+        files.append(about_file(path, top))
+    return {"files": files, "free": room()}
+
+
+def about_file(path, top):
+    about, folder = path.stat(), path.is_dir()
+    return {"name": path.name, "folder": folder, "url": "/" + quote(str(path.relative_to(top))) + "/" * folder,
+            "type": None if folder else mimetypes.guess_type(path.name)[0], "size": about.st_size, "modified": int(about.st_mtime)}
+
+
+# ここから、中のページがファイルを書くところ。書けるのは、専用の領域 (PUBLIC_HTML) の data の中だけ。
+# bootfs の public_html は、空きが少なく、壊れると起動できなくなる領域なので書かせない
+DATA = "data"
+WRITING = ".kiosk-writing"  # data の中の、書きかけを置く所。書き終えてから本当の名前にするので、途中で電源が切れても前の中身が残る
+KEEP_FREE = 100_000_000  # いつも残しておく空き (バイト)
+BAD_NAME = re.compile(r'[\x00-\x1f\x7f"*:<>?\\|]|^\.|[. ]$')  # exFAT と Windows で使えない名前と、隠しファイル
+changing = threading.Lock()
+
+
+def room():
+    """あと何バイト書けるか。書けない端末では 0"""
+    return max(0, shutil.disk_usage(PUBLIC).free - KEEP_FREE) if PUBLIC == DRIVE and DRIVE.is_mount() else 0
+
+
+def writable(asked):
+    """書いてよい場所かを確かめ、本当の場所を返す"""
+    if PUBLIC != DRIVE or not DRIVE.is_mount():
+        raise Refused(403, m("この端末には PUBLIC_HTML がないので、書けません", "This device has no PUBLIC_HTML drive to write to", "이 기기에는 PUBLIC_HTML이 없어 쓸 수 없습니다", "此设备没有 PUBLIC_HTML，无法写入", "此裝置沒有 PUBLIC_HTML，無法寫入"))
+    names = asked.get("path", "").strip("/").split("/")
+    if names[0] != DATA or len(names) < 2:
+        raise Refused(403, m("書けるのは data フォルダーの中だけです", "You can only write inside the data folder", "data 폴더 안에만 쓸 수 있습니다", "只能写入 data 文件夹内", "只能寫入 data 資料夾內"))
+    if any(not name or BAD_NAME.search(name) or len(name.encode("utf-16-le")) > 510 for name in names):
+        raise Refused(400, m("使えない名前です", "This name cannot be used", "사용할 수 없는 이름입니다", "无法使用该名称", "無法使用該名稱"))
+    path = PUBLIC.resolve().joinpath(*names)
+    if path.resolve() != path:  # 途中にリンクがあり、ほかの場所に出る
+        raise Refused(403, m("書けるのは data フォルダーの中だけです", "You can only write inside the data folder", "data 폴더 안에만 쓸 수 있습니다", "只能写入 data 文件夹内", "只能寫入 data 資料夾內"))
+    return path
+
+
+def settle(folder):
+    """名前の変更を microSD に書き終える"""
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def make_folder(path):
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, NotADirectoryError):
+        raise Refused(409, m("同じ名前のファイルがあります", "There is a file with the same name", "같은 이름의 파일이 있습니다", "已有同名文件", "已有同名檔案")) from None
+
+
+def write_file(asked, body, size):
+    """body から size バイトを読んで書く。同じ名前のファイルは置き換える。/ で終わる名前なら、フォルダーを作る"""
+    path = writable(asked)
+    top = PUBLIC.resolve()
+    full = Refused(507, m("空きが足りません", "Not enough free space", "여유 공간이 부족합니다", "可用空间不足", "可用空間不足"))
+    if asked["path"].endswith("/"):
+        make_folder(path)
+        return about_file(path, top)
+    if size > room():
+        raise full
+    (top / DATA / WRITING).mkdir(parents=True, exist_ok=True)
+    fd, part = tempfile.mkstemp(dir=top / DATA / WRITING)
+    try:
+        with open(fd, "wb") as file:
+            left = size
+            while left:
+                chunk = body.read(min(left, 1 << 20))
+                if not chunk:
+                    raise ConnectionError  # 送る側が途中でやめた
+                if len(chunk) > room():  # ほかの書き込みと重なったとき
+                    raise full
+                file.write(chunk)
+                left -= len(chunk)
+            file.flush()
+            os.fsync(file.fileno())
+        with changing:
+            make_folder(path.parent)
+            if path.is_dir():
+                raise Refused(409, m("同じ名前のフォルダーがあります", "There is a folder with the same name", "같은 이름의 폴더가 있습니다", "已有同名文件夹", "已有同名資料夾"))
+            os.replace(part, path)
+            settle(path.parent)
+        return about_file(path, top)
+    except OSError as e:
+        if e.errno == errno.ENOSPC:
+            raise full from None
+        raise
+    finally:
+        Path(part).unlink(missing_ok=True)
+
+
+def delete_file(asked):
+    """ファイルか、フォルダーを中身ごと消す"""
+    path = writable(asked)
+    with changing:
+        if path.is_dir():
+            shutil.rmtree(path)
+        elif path.exists():
+            path.unlink()
+        else:
+            raise Refused(404, m("そのファイルはありません", "There is no such file", "그런 파일이 없습니다", "没有该文件", "沒有該檔案"))
+        settle(path.parent)
+    return {}
+
+
+def clear_writing():
+    """前に電源が切れたときの、書きかけを消す"""
+    if PUBLIC == DRIVE:
+        shutil.rmtree(PUBLIC / DATA / WRITING, ignore_errors=True)
 
 
 def api_screen(own, asked):
@@ -1073,6 +1186,18 @@ READ = {"info": api_info, "id": api_id, "network": api_network, "connection": ap
 CHANGE = {"screen": api_screen, "volume": api_volume}
 
 
+class Body:
+    """送られてきた中身。決まった長さまでしか読まない"""
+
+    def __init__(self, file, left):
+        self.file, self.left = file, left
+
+    def read(self, size):
+        chunk = self.file.read(min(size, self.left)) if self.left else b""
+        self.left -= len(chunk)
+        return chunk
+
+
 class Pages(http.server.SimpleHTTPRequestHandler):
     """public_html の中身を返す。標準のものに、動画の頭出しに要る「途中から」(Range) を足している"""
 
@@ -1145,6 +1270,40 @@ class Pages(http.server.SimpleHTTPRequestHandler):
             self.close_connection = True  # 読み残しを、次の頼みごとと間違えない
             return self.reply(400, {"error": m("変えたいことを JSON で送ってください", "Send what you want to change as JSON", "바꿀 내용을 JSON으로 보내세요", "请用 JSON 发送要更改的内容", "請用 JSON 傳送要變更的內容")})
         self.api(CHANGE, asked)
+
+    def change_file(self, act):
+        """ファイルを書く、消す。中のページだけができ、外のサイトは、許可があってもできない"""
+        address = urlsplit(self.path)
+        size = self.headers.get("Content-Length", "0")
+        # 断るときに読み残しがあると、次の頼みごとと混ざる
+        self.close_connection = True
+        if self.caller() != "own":
+            return self.reply(403, {"error": m("外のサイトからは書けません", "Other sites cannot write files", "외부 사이트에서는 쓸 수 없습니다", "外部网站无法写入", "外部網站無法寫入")})
+        if address.path != "/api/files" or not size.isdecimal() or "Transfer-Encoding" in self.headers:
+            return self.reply(400, {"error": m("送り方が違います", "This request is not valid", "요청 형식이 잘못되었습니다", "请求格式不正确", "請求格式不正確")})
+        body = Body(self.rfile, int(size))
+        self.connection.settimeout(60)  # 送る側が黙ったままになったら、あきらめる
+        try:
+            status, result = 200, act({"path": parse_qs(address.query).get("path", [""])[0]}, body, int(size))
+        except Refused as e:
+            status, result = e.args[0], {"error": e.args[1]}
+        except (ConnectionError, TimeoutError):
+            return None
+        except Exception as e:
+            log(m(f"ファイルの書き込みに失敗しました ({type(e).__name__})", f"Could not write a file ({type(e).__name__})", f"파일을 쓰지 못했습니다 ({type(e).__name__})", f"写入文件失败（{type(e).__name__}）", f"寫入檔案失敗（{type(e).__name__}）"))
+            status, result = 500, {"error": words.t("うまくいきませんでした")}
+        try:
+            while body.read(1 << 20):  # 途中で断っても、最後まで受け取らないと、ブラウザは返事を読まずに失敗にする
+                pass
+        except OSError:
+            return None
+        self.reply(status, result)
+
+    def do_PUT(self):
+        self.change_file(write_file)
+
+    def do_DELETE(self):
+        self.change_file(lambda asked, body, size: delete_file(asked))
 
     def do_OPTIONS(self):  # 外のサイトが変える前に、ブラウザがしてくる問い合わせ
         self.reply(204 if self.caller() else 403)
@@ -1223,6 +1382,7 @@ def serve_pages():
     global server
     if server is None:
         find_pages()
+        clear_writing()
         try:
             server = PageServer(("127.0.0.1", PORT), Pages)
         except OSError as e:
@@ -3991,6 +4151,9 @@ EOF
 }
 
 write_system_files() {
+  # 専用の領域 (exFAT) には持ち主の区別がなく、そのままでは root しか書けない。中のページが API で書けるように、この利用者のものにする
+  sudo sed -i -E "s|^(\S+\s+/srv/public_html\s+exfat\s+defaults,nofail,noatime)(\s)|\1,uid=$(id -u),gid=$(id -g)\2|" /etc/fstab
+
   # 起動を早くする 3 つ。Pi 5 の実機で測り、効いたものだけを入れている (再起動からページが出るまで 28 秒が 21 秒)
   # 自動ログインは標準だと、ほかのサービスの起動が終わるのを最大 5 秒待つ (Type=idle)
   put 644 /etc/systemd/system/getty@tty1.service.d/kiosk.conf <<'EOF'
