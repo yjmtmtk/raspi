@@ -47,9 +47,10 @@ FILES=(
   /etc/systemd/logind.conf.d/50-kiosk.conf
   /etc/sudoers.d/kiosk
   /usr/local/bin/kiosk
-  "$LIB"/{browser,tv,status,power,maintenance,url,screen,volume,wifi,identity,settings,settings.html,system,welcome.html,words,say}
+  "$LIB"/{browser,tv,status,power,maintenance,url,screen,dot.ini,volume,wifi,identity,settings,settings.html,system,welcome.html,words,say}
   "$SETUP"
   "$HOME/.config/sway/config"
+  "$HOME/.config/sway/outputs"
   "$HOME/.config/kiosk-screen"
   "$HOME/.config/kiosk-night"
   "$HOME/.config/kiosk-clear"
@@ -244,7 +245,7 @@ setup() {
   sudo systemctl enable kiosk-tv.service kiosk-warm.service kiosk-identity.service
   # Pi 4 と Pi 5 は HDMI の口が 2 つある。どちらに挿しても同じにする
   set_cmdline quiet loglevel=0 \
-    "video=HDMI-A-1:1920x1080@60$kernel_rotate" "video=HDMI-A-2:1920x1080@60$kernel_rotate"
+    "video=HDMI-A-1:$(boot_size HDMI-A-1)$kernel_rotate" "video=HDMI-A-2:$(boot_size HDMI-A-2)$kernel_rotate"
 
   step "$(m "片付け" "Cleaning up" "정리" "清理" "清理")"
   commit
@@ -1800,6 +1801,7 @@ import glob
 import json
 import math
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -1812,6 +1814,8 @@ sys.dont_write_bytecode = True
 m = SourceFileLoader("words", "/usr/local/lib/kiosk/words").load_module().m
 
 CHOICE = Path.home() / ".config/kiosk-screen"
+OUTPUTS = Path.home() / ".config/sway/outputs"  # Sway が起動するときに読む、画面ごとの大きさ
+CMDLINE = Path("/boot/firmware/cmdline.txt")
 WIDTH, HEIGHT = 1920, 1080
 
 GETCONNECTOR = 0xC05064A7  # 画面につながる口の情報を読む DRM の命令
@@ -1895,6 +1899,24 @@ def outputs():
         return []
 
 
+def remember(name, mode, scale, real):
+    """次に起動するときは、初めからこの大きさで出す。起動中の文字の画面は、出せる画面ならフル HD のまま"""
+    if not any(mode[:2] == r[:2] for r in real):
+        return  # 画面の情報を読めなかった
+    width, height, refresh = mode
+    line = f"output {name} mode {width}x{height}@{refresh / 1000:.3f}Hz scale {scale:.7f}"
+    old = OUTPUTS.read_text().splitlines() if OUTPUTS.exists() else []
+    if line not in old:
+        new = OUTPUTS.with_name("outputs.new")
+        new.write_text("\n".join([o for o in old if not o.startswith(f"output {name} ")] + [line]) + "\n")
+        new.replace(OUTPUTS)
+    full = any(r[:2] == (WIDTH, HEIGHT) for r in real)
+    boot = f"{WIDTH}x{HEIGHT}@60" if full else f"{width}x{height}@{round(refresh / 1000)}"
+    found = re.search(rf"video={name}:(\d+x\d+@\d+)", CMDLINE.read_text())
+    if found and found[1] != boot:
+        subprocess.run(["sudo", "-n", "/usr/local/lib/kiosk/system", "size", name, boot], capture_output=True)
+
+
 scaled = threading.Event()  # 倍率が 1 でない画面があるか
 
 
@@ -1920,15 +1942,18 @@ def keep_composing():
 tried = {}
 
 
-def adjust():
+def adjust(keep=False):
     choice = read_choice()
     for output in outputs():
         name, now = output["name"], output["current_mode"]
         modes = [(m["width"], m["height"], m["refresh"]) for m in output["modes"]]
-        mode = pick(modes, real_modes(name), choice)
+        real = real_modes(name)
+        mode = pick(modes, real, choice)
         if mode is None:
             continue
         scale = scale_for(*mode[:2])
+        if keep:
+            remember(name, mode, scale, real)
         if (now["width"], now["height"], now["refresh"]) == mode and abs(output["scale"] - scale) < 0.001:
             tried.pop(name, None)
             continue
@@ -1968,9 +1993,9 @@ match sys.argv[1:]:
     case ["watch"]:  # Sway から動かす。画面をつなぎ替えたら合わせ直す
         with subprocess.Popen(["swaymsg", "-t", "subscribe", "-m", '["output"]'], stdout=subprocess.PIPE, text=True) as events:
             threading.Thread(target=keep_composing, daemon=True).start()
-            adjust()
+            adjust(keep=True)
             for _ in events.stdout:
-                adjust()
+                adjust(keep=True)
     case _:
         sys.exit("\n".join(f"kiosk screen {command:10}{text}" for command, text in {
             "": m("いまの画面の大きさと倍率を見る", "Show the current resolution and scale", "현재 화면 크기와 배율 보기", "查看当前的分辨率和缩放", "查看目前的解析度和縮放"),
@@ -3645,9 +3670,20 @@ EOF
   put 755 "$LIB/system" <<'EOF'
 #!/bin/bash
 # system rotate 90       起動中の文字の画面の向きを変える
+# system size HDMI-A-1 1280x720@60   起動中の画面の大きさを変える
 # system urls            前に開いていた URL を出す
 # system urls forget 2   2 番目の URL を忘れる。番号がなければ全部
 set -e
+
+# 起動のときに読まれる 1 行を変える。途中で電源が切れても起動できなくならないよう、書き終えてから入れ替える
+cmdline() {
+  local file=/boot/firmware/cmdline.txt
+  grep -q root= "$file"
+  sed -E "1s/$1/g" "$file" >"$file.kiosk-new"
+  sync
+  mv "$file.kiosk-new" "$file"
+  sync
+}
 
 case "$1 $2" in
   "urls ") cat /var/lib/kiosk/urls 2>/dev/null || true ;;
@@ -3657,13 +3693,11 @@ case "$1 $2" in
   "rotate 0" | "rotate 90" | "rotate 180" | "rotate 270")
     turn=$(((360 - $2) % 360)) # カーネルは Sway と回る向きが逆
     [ "$turn" = 0 ] && turn="" || turn=",rotate=$turn"
-    file=/boot/firmware/cmdline.txt
-    grep -q root= "$file"
-    # 途中で電源が切れても起動できなくならないよう、書き終えてから入れ替える
-    sed -E "1s/(video=HDMI-A-[12]:1920x1080@60)(,rotate=[0-9]+)?/\1$turn/g" "$file" >"$file.kiosk-new"
-    sync
-    mv "$file.kiosk-new" "$file"
-    sync
+    cmdline "(video=HDMI-A-[12]:[0-9]+x[0-9]+@[0-9]+)(,rotate=[0-9]+)?/\1$turn"
+    ;;
+  "size HDMI-A-1" | "size HDMI-A-2")
+    [[ ${3:-} =~ ^[0-9]{3,4}x[0-9]{3,4}@[0-9]{2,3}$ ]]
+    cmdline "(video=$2:)[0-9]+x[0-9]+@[0-9]+/\1$3"
     ;;
   *) exit 1 ;;
 esac
@@ -3741,11 +3775,13 @@ write_user_files() {
 
   mkdir -p ~/.config/sway ~/.config/wireplumber/wireplumber.conf.d
 
+  touch ~/.config/sway/outputs
   cat >~/.config/sway/config <<EOF
 seat seat0 hide_cursor 3000
 
-# 起動してすぐはフル HD。出せない画面なら、screen がその画面に合わせて直す
+# 初めての画面はフル HD。出せないなら、screen がその画面に合わせて直し、次の起動のために outputs に書いておく
 output * mode 1920x1080 scale 1$transform
+include ~/.config/sway/outputs
 exec systemd-cat -t kiosk /usr/local/lib/kiosk/screen watch
 
 # Ctrl+Alt+F2 などで、文字の画面に切り替わらないようにする
@@ -3875,6 +3911,13 @@ EOF
 OURS='^(video=HDMI-A-[12]:.*|fbcon=rotate:.*|quiet|loglevel=.*|consoleblank=.*)$'
 
 # cmdline.txt は 1 行だけのファイル。自分が扱う単語を取り除いてから、引数の単語を足す
+# 起動中の画面の大きさ。フル HD を出せない画面では screen が書き換えるので、それを引き継ぐ
+boot_size() {
+  local size
+  size=$(sed -nE "1s/.*video=$1:([0-9]+x[0-9]+@[0-9]+).*/\1/p" "$CMDLINE")
+  echo "${size:-1920x1080@60}"
+}
+
 set_cmdline() {
   local line word words kept=()
   line=$(head -n1 "$CMDLINE")

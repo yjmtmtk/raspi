@@ -423,7 +423,7 @@ On any screen, the page sees 1920×1080 (1080×1920 in portrait). Design your pa
 | Screen | How it is shown |
 | --- | --- |
 | Supports Full HD (including 4K screens) | Shown in Full HD as it is |
-| Does not support Full HD (such as 1280×720) | Scaled down so that everything fits |
+| Does not support Full HD (such as 1280×720) | Scaled down so that everything fits. From the second start, the startup screen uses that size too |
 | Not 16:9 | Scaled so that 1920×1080 always fits. The page sees some extra width or height |
 
 If you connect another screen, it adjusts automatically.
