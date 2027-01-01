@@ -1773,6 +1773,18 @@ EOF
 
 # 画面の大きさに合わせて、表示の倍率を決めるコマンド
 write_screen() {
+  # 見えない 1 点。使い方は screen の keep_composing
+  put 644 "$LIB/dot.ini" <<'EOF'
+timeout = 10000
+width = 1
+height = 1
+border_offset = 0
+border_size = 0
+bar_padding = 0
+background_color = 00000000
+border_color = 00000000
+bar_color = 00000000
+EOF
   put 755 "$LIB/screen" <<'EOF'
 #!/usr/bin/python3 -I
 """画面の大きさに関わらず、ページからはいつも 1920x1080 (縦なら 1080x1920) に見えるようにする
@@ -1791,6 +1803,8 @@ import os
 import struct
 import subprocess
 import sys
+import threading
+import time
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
@@ -1881,6 +1895,28 @@ def outputs():
         return []
 
 
+scaled = threading.Event()  # 倍率が 1 でない画面があるか
+
+
+def keep_composing():
+    """倍率が 1 でない間、見えない 1 点を重ねておく
+
+    Sway は、画面が全画面の窓だけなら、合成せずにそのままテレビへ出す。このとき Raspberry Pi 版 wlroots 0.18.2 は
+    置く大きさに倍率を掛け忘れ、4K では左上 4 分の 1 に縮む (0.19.1 で直っている)。何か重なっていれば合成する。
+    Sway の設定で止めると、不具合のないフル HD まで重くなる
+    """
+    while True:
+        scaled.wait()
+        try:
+            with subprocess.Popen(["wob", "--config", "/usr/local/lib/kiosk/dot.ini"], stdin=subprocess.PIPE, text=True) as wob:
+                while scaled.is_set() and wob.poll() is None:
+                    print(0, file=wob.stdin, flush=True)
+                    time.sleep(5)  # wob は 10 秒で消すので、その前に出し直す
+        except BrokenPipeError:
+            pass
+        time.sleep(1)
+
+
 tried = {}
 
 
@@ -1903,6 +1939,7 @@ def adjust():
         width, height, refresh = mode
         print(m(f"{name}: {width}x{height} 倍率 {scale:.3g} にします", f"{name}: changing to {width}x{height}, scale {scale:.3g}", f"{name}: {width}x{height}, 배율 {scale:.3g}(으)로 바꿉니다", f"{name}：更改为 {width}x{height}，缩放 {scale:.3g}", f"{name}：變更為 {width}x{height}，縮放 {scale:.3g}"), flush=True)
         sway(f"output {name} mode {width}x{height}@{refresh / 1000:.3f}Hz scale {scale:.7f}")
+    (scaled.set if any(abs(o["scale"] - 1) > 0.001 for o in outputs()) else scaled.clear)()
 
 
 def show():
@@ -1930,6 +1967,7 @@ match sys.argv[1:]:
         show()
     case ["watch"]:  # Sway から動かす。画面をつなぎ替えたら合わせ直す
         with subprocess.Popen(["swaymsg", "-t", "subscribe", "-m", '["output"]'], stdout=subprocess.PIPE, text=True) as events:
+            threading.Thread(target=keep_composing, daemon=True).start()
             adjust()
             for _ in events.stdout:
                 adjust()
@@ -3752,9 +3790,7 @@ if [ -z "$WAYLAND_DISPLAY" ] && [ "$(tty)" = /dev/tty1 ]; then
   (/usr/local/lib/kiosk/maintenance &)
 
   while [ ! -e "$XDG_RUNTIME_DIR/kiosk-maintenance" ]; do
-    # 全画面の窓を合成せずにテレビへ出すと、置く大きさに倍率が掛からず、4K で左上 4 分の 1 に縮む
-    # (Raspberry Pi 版 wlroots 0.18.2 の不具合。0.19.1 で直っている)。いつも合成させて避ける
-    WLR_SCENE_DISABLE_DIRECT_SCANOUT=1 systemd-cat -t kiosk-sway sway
+    systemd-cat -t kiosk-sway sway
     sleep 1
   done
   echo "Maintenance mode. Type 'kiosk wifi' to set up Wi-Fi, 'exit' to go back to the kiosk."
