@@ -1865,6 +1865,7 @@ import os
 import struct
 import subprocess
 import sys
+import time
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
@@ -1956,6 +1957,17 @@ def outputs():
         return []
 
 
+def refit():
+    """開いているページを、新しい倍率に合わせ直す
+
+    Chromium は、開いたまま倍率が変わると前の倍率で描き続け、端が切れたり黒く余ったりする (156 で確認)。
+    全画面を入れ直すと正しくなる。裏にあるいつものページと、設定ページの両方に効かせる
+    """
+    for way in ("disable", "enable"):
+        time.sleep(0.3)  # 続けて頼むと 1 つにまとめられ、何も起きない
+        sway(f'[app_id="."] fullscreen {way}')
+
+
 tried = {}
 
 
@@ -1978,6 +1990,8 @@ def adjust():
         width, height, refresh = mode
         print(m(f"{name}: {width}x{height} 倍率 {scale:.3g} にします", f"{name}: changing to {width}x{height}, scale {scale:.3g}", f"{name}: {width}x{height}, 배율 {scale:.3g}(으)로 바꿉니다", f"{name}：更改为 {width}x{height}，缩放 {scale:.3g}", f"{name}：變更為 {width}x{height}，縮放 {scale:.3g}"), flush=True)
         sway(f"output {name} mode {width}x{height}@{refresh / 1000:.3f}Hz scale {scale:.7f}")
+        if abs(output["scale"] - scale) >= 0.001:
+            refit()
 
 
 def show():
@@ -3403,7 +3417,7 @@ function display(s, focus = 1) {
   const choose = (title, kind, choices, at) => () => {
     const from = () => display(s, at);
     const menu = list([["← 戻る", "", from], ...Object.entries(choices).map(([value, name]) =>
-      [name, value === s[kind] ? "いまここ" : "", async () => { if (value === s[kind]) from(); else { await ask("try", kind, value); check(() => again(at)); } }])]);
+      [name, value === s[kind] ? "いまここ" : "", async () => { if (value === s[kind]) from(); else { await ask("try", kind, value); check(() => again(at), kind === "zoom" ? value : 100); } }])]);
     screen(title, from, menu);
     menu.children[1 + Math.max(0, [...menu.children].slice(1).findIndex(b => b.lastChild.textContent))].focus();
   };
@@ -3419,11 +3433,13 @@ function display(s, focus = 1) {
   menu.children[focus].focus();
 }
 
-function check(next) {
+// zoom: 設定ページの文字はいつも同じ大きさなので、この画面だけは選んだ大きさで見せる
+function check(next, zoom) {
   let left = 15;
   const stop = what => async () => { clearInterval(timer); const r = await ask(what); await next(); if (r.error) note(r.error, true); };
   const menu = list([["このままにする", "", stop("keep")], ["元に戻す", "", stop("back")]]);
   screen("見えていますか？", stop("back"), menu);
+  menu.style.fontSize = `${zoom}%`;
   const count = () => note(["{0} 秒で元に戻ります。", left]);
   const timer = setInterval(() => { if (--left > 0) count(); else stop("back")(); }, 1000);
   count();
