@@ -1791,7 +1791,6 @@ import os
 import struct
 import subprocess
 import sys
-import time
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
@@ -1882,17 +1881,6 @@ def outputs():
         return []
 
 
-def refit():
-    """開いているページを、新しい倍率に合わせ直す
-
-    Chromium は、開いたまま倍率が変わると前の倍率で描き続け、端が切れたり黒く余ったりする (156 で確認)。
-    全画面を入れ直すと正しくなる。裏にあるいつものページと、設定ページの両方に効かせる
-    """
-    for way in ("disable", "enable"):
-        time.sleep(0.3)  # 続けて頼むと 1 つにまとめられ、何も起きない
-        sway(f'[app_id="."] fullscreen {way}')
-
-
 tried = {}
 
 
@@ -1915,8 +1903,6 @@ def adjust():
         width, height, refresh = mode
         print(m(f"{name}: {width}x{height} 倍率 {scale:.3g} にします", f"{name}: changing to {width}x{height}, scale {scale:.3g}", f"{name}: {width}x{height}, 배율 {scale:.3g}(으)로 바꿉니다", f"{name}：更改为 {width}x{height}，缩放 {scale:.3g}", f"{name}：變更為 {width}x{height}，縮放 {scale:.3g}"), flush=True)
         sway(f"output {name} mode {width}x{height}@{refresh / 1000:.3f}Hz scale {scale:.7f}")
-        if abs(output["scale"] - scale) >= 0.001:
-            refit()
 
 
 def show():
@@ -3766,7 +3752,9 @@ if [ -z "$WAYLAND_DISPLAY" ] && [ "$(tty)" = /dev/tty1 ]; then
   (/usr/local/lib/kiosk/maintenance &)
 
   while [ ! -e "$XDG_RUNTIME_DIR/kiosk-maintenance" ]; do
-    systemd-cat -t kiosk-sway sway
+    # 全画面の窓を合成せずにテレビへ出すと、置く大きさに倍率が掛からず、4K で左上 4 分の 1 に縮む
+    # (Raspberry Pi 版 wlroots 0.18.2 の不具合。0.19.1 で直っている)。いつも合成させて避ける
+    WLR_SCENE_DISABLE_DIRECT_SCANOUT=1 systemd-cat -t kiosk-sway sway
     sleep 1
   done
   echo "Maintenance mode. Type 'kiosk wifi' to set up Wi-Fi, 'exit' to go back to the kiosk."
