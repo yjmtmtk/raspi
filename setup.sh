@@ -504,6 +504,9 @@ write_browser() {
 """指定 URL を Chromium の全画面で開き、落ちたり固まったりしたら開き直す (Sway の中で動く)"""
 
 import fcntl
+import functools
+import hashlib
+import hmac
 import http.server
 import io
 import json
@@ -742,6 +745,30 @@ def api_info(own, asked):
     # 名前は、別々のサイトが同じ端末だと見分ける手がかりになるので、外のサイトには返さない
     return {**({"name": os.uname().nodename} if own else {}), "model": model, "language": words.lang(), "temperature": temperature,
             "uptime": int(time.monotonic()), "storage": {"free": disk.free, "total": disk.total}}
+
+
+making = threading.Lock()
+
+
+@functools.cache
+def device_key():
+    """この端末だけの鍵。本体の番号と有線の MAC アドレスから作るので、microSD を作り直しても変わらず、複製した別の端末とは違う。
+    番号は桁が少ない機種があり、サイトが総当たりで割り出せないよう、わざと時間のかかる計算 (Pi 5 で約 0.4 秒) にする。
+    作り方を変えると、登録済みの ID が全部変わる。変えないこと"""
+    tree = Path("/proc/device-tree")
+    wired = (tree / "aliases/ethernet0").read_text().strip("\0/")
+    parts = (tree / "serial-number").read_bytes().strip(b"\0") + b"/" + (tree / wired / "local-mac-address").read_bytes()
+    return hashlib.scrypt(parts, salt=b"raspi-kiosk device id 1", n=2**17, r=8, p=1, maxmem=2**28, dklen=32)
+
+
+def api_id(own, asked):
+    """サイトごとに違い、同じ端末と同じサイトならいつも同じ ID。別々のサイトが突き合わせても、同じ端末とはわからない"""
+    try:
+        with making:
+            key = device_key()
+    except OSError:
+        raise Refused(503, m("本体の番号を読めません", "Could not read the serial number", "본체 번호를 읽을 수 없습니다", "无法读取本机编号", "無法讀取本機編號")) from None
+    return {"id": hmac.digest(key, asked["site"].encode(), "sha256").hex()[:32]}
 
 
 def api_network(own, asked):
@@ -999,7 +1026,7 @@ def api_connection(own, asked):
 
 
 # 見るもの (GET) と、変えるもの (POST)
-READ = {"info": api_info, "network": api_network, "connection": api_connection, "files": api_files, "screen": api_screen, "volume": api_volume}
+READ = {"info": api_info, "id": api_id, "network": api_network, "connection": api_connection, "files": api_files, "screen": api_screen, "volume": api_volume}
 CHANGE = {"screen": api_screen, "volume": api_volume}
 
 
@@ -1059,7 +1086,11 @@ class Pages(http.server.SimpleHTTPRequestHandler):
             return super().do_GET()
         # 見るだけのときは、画面や音量を変えるための値を受け取らない
         path = parse_qs(urlsplit(self.path).query).get("path")
-        self.api(READ, {"path": path[0]} if path and urlsplit(self.path).path == "/api/files" else {})
+        name = urlsplit(self.path).path
+        asked = {"path": path[0]} if path and name == "/api/files" else {}
+        if name == "/api/id":
+            asked = {"site": self.headers.get("Origin") or site_of(LOCAL)}
+        self.api(READ, asked)
 
     def do_POST(self):
         try:
@@ -2183,11 +2214,11 @@ WORDS = {
     "する": ["On", "사용", "开启", "開啟"],
     "本体の情報と操作を、開いたサイトに許可しますか？": ["Let sites use device info and controls?", "연 사이트에 기기 정보와 조작을 허용할까요?", "要允许打开的网站使用设备信息和控制吗？", "要允許開啟的網站使用裝置資訊和控制嗎？"],
     "許可する": ["Allow", "허용", "允许", "允許"],
-    "使えるのは、画面に開いているサイトです。URL を変えても、許可したままです。\n見られるもの: 機種、言語、温度、空き容量、つながり方と調子\n変えられるもの: 画面のオン・オフ、音量\n端末と Wi-Fi の名前、microSD に入れたファイルは見せません。許可すると、ページを開き直します。": [
-        "Any site shown on the screen can use them, even after you change the URL.\nSites can see: model, language, temperature, free space, connection type and quality\nSites can change: screen on/off, volume\nThe device name, Wi-Fi name and your files on the microSD are not shared. The page is reopened.",
-        "화면에 열린 사이트가 쓸 수 있습니다. URL을 바꿔도 계속 허용됩니다.\n볼 수 있는 것: 기종, 언어, 온도, 여유 공간, 연결 방식과 상태\n바꿀 수 있는 것: 화면 켜기/끄기, 음량\n기기와 Wi-Fi의 이름, microSD에 넣은 파일은 알리지 않습니다. 허용하면 페이지를 다시 엽니다.",
-        "屏幕上打开的网站都可以使用。更改 URL 后仍然允许。\n可以查看：型号、语言、温度、可用空间、连接方式和状况\n可以更改：屏幕开关、音量\n不会提供设备名称、Wi-Fi 名称和 microSD 中的文件。允许后会重新打开页面。",
-        "螢幕上開啟的網站都可以使用。變更 URL 後仍然允許。\n可以查看：機型、語言、溫度、可用空間、連線方式和狀況\n可以變更：螢幕開關、音量\n不會提供裝置名稱、Wi-Fi 名稱和 microSD 中的檔案。允許後會重新開啟頁面。"],
+    "使えるのは、画面に開いているサイトです。URL を変えても、許可したままです。\n見られるもの: 機種、言語、温度、空き容量、つながり方と調子、サイトごとに違う端末の番号\n変えられるもの: 画面のオン・オフ、音量\n端末と Wi-Fi の名前、microSD に入れたファイルは見せません。許可すると、ページを開き直します。": [
+        "Any site shown on the screen can use them, even after you change the URL.\nSites can see: model, language, temperature, free space, connection type and quality, an ID for this device that differs for each site\nSites can change: screen on/off, volume\nThe device name, Wi-Fi name and your files on the microSD are not shared. The page is reopened.",
+        "화면에 열린 사이트가 쓸 수 있습니다. URL을 바꿔도 계속 허용됩니다.\n볼 수 있는 것: 기종, 언어, 온도, 여유 공간, 연결 방식과 상태, 사이트마다 다른 기기 번호\n바꿀 수 있는 것: 화면 켜기/끄기, 음량\n기기와 Wi-Fi의 이름, microSD에 넣은 파일은 알리지 않습니다. 허용하면 페이지를 다시 엽니다.",
+        "屏幕上打开的网站都可以使用。更改 URL 后仍然允许。\n可以查看：型号、语言、温度、可用空间、连接方式和状况、每个网站各不相同的设备编号\n可以更改：屏幕开关、音量\n不会提供设备名称、Wi-Fi 名称和 microSD 中的文件。允许后会重新打开页面。",
+        "螢幕上開啟的網站都可以使用。變更 URL 後仍然允許。\n可以查看：機型、語言、溫度、可用空間、連線方式和狀況、每個網站各不相同的裝置編號\n可以變更：螢幕開關、音量\n不會提供裝置名稱、Wi-Fi 名稱和 microSD 中的檔案。允許後會重新開啟頁面。"],
     "本体の情報と操作の許可をやめますか？": ["Stop letting sites use device info and controls?", "기기 정보와 조작 허용을 해제할까요?", "要停止允许使用设备信息和控制吗？", "要停止允許使用裝置資訊和控制嗎？"],
     "許可をやめる": ["Stop allowing", "허용 해제", "停止允许", "停止允許"],
     "いつものページを開き直します。": ["The page is reopened.", "페이지를 다시 엽니다.", "会重新打开页面。", "會重新開啟頁面。"],
@@ -3453,7 +3484,7 @@ function site(s) {
   function api() {
     const set = on => async () => { await ask("api", on); close(); };
     if (s.api) sure("本体の情報と操作の許可をやめますか？", "許可をやめる", "いつものページを開き直します。", () => site(s), set(false));
-    else sure("本体の情報と操作を、開いたサイトに許可しますか？", "許可する", "使えるのは、画面に開いているサイトです。URL を変えても、許可したままです。\n見られるもの: 機種、言語、温度、空き容量、つながり方と調子\n変えられるもの: 画面のオン・オフ、音量\n端末と Wi-Fi の名前、microSD に入れたファイルは見せません。許可すると、ページを開き直します。", () => site(s), set(true));
+    else sure("本体の情報と操作を、開いたサイトに許可しますか？", "許可する", "使えるのは、画面に開いているサイトです。URL を変えても、許可したままです。\n見られるもの: 機種、言語、温度、空き容量、つながり方と調子、サイトごとに違う端末の番号\n変えられるもの: 画面のオン・オフ、音量\n端末と Wi-Fi の名前、microSD に入れたファイルは見せません。許可すると、ページを開き直します。", () => site(s), set(true));
   }
 
   function old(url, number) {

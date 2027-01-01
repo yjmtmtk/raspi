@@ -262,6 +262,7 @@ await fetch("/api/screen", {
 | Read (GET) | Returns |
 | --- | --- |
 | `/api/info` | `name`, `model`, `language` of the screens, `temperature` (°C), `uptime` (seconds), `storage` free and total (bytes) |
+| `/api/id` | `id`: a number for this device that differs for each site. See [below](#tell-devices-apart) |
 | `/api/network` | `connected`, `type` (`"wifi"` or `"wired"`), `signal` (%), `ssid`, `ip` |
 | `/api/connection` | How well the connection is working, and why it is not. See [below](#check-the-connection) |
 | `/api/files` | `files`: what is in `public_html`, with `name`, `folder`, `url`, `type`, `size`, `modified`. For a folder inside it, `/api/files?path=folder` |
@@ -323,6 +324,15 @@ setInterval(async () => {
 - It measures only while you keep asking, and stops after 60 seconds without a request. To keep watching `state`, call it every few seconds
 - To measure, it sends about 7 small packets (pings) per second in total to the router and `1.1.1.1`
 - `state` is a guide. Check it against the other numbers
+
+### Tell devices apart
+
+`id` from `/api/id` is 32 characters long. The same site on the same device always gets the same value. Use it, for example, to register each device with a service.
+
+- It differs for each site (the `https://example.com` part). Even adding `www.` changes it. Two sites cannot compare values to find out that they are on the same device
+- It stays the same when you write the microSD again or reset the device. It changes when you replace the Raspberry Pi. A copied microSD gives a different value in another Raspberry Pi
+- The first request after starting can take about a second
+- It tells devices apart but does not prove that a device is genuine. Anyone who knows the value can send it from elsewhere. Do not rely on it alone for payments or sensitive data
 
 ### From a site on the internet
 
