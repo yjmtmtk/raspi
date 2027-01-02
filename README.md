@@ -264,6 +264,7 @@ await fetch("/api/screen", {
 | Read (GET) | Returns |
 | --- | --- |
 | `/api/info` | `name`, `model`, `language` of the screens, `temperature` (°C), `uptime` (seconds), `storage` free and total (bytes) |
+| `/api/id` | `id`: a number for this device that differs for each site. See [below](#tell-devices-apart) |
 | `/api/network` | `connected`, `type` (`"wifi"` or `"wired"`), `signal` (%), `ssid`, `ip` |
 | `/api/connection` | How well the connection is working, and why it is not. See [below](#check-the-connection) |
 | `/api/files` | `files`: what is in `public_html`, with `name`, `folder`, `url`, `type`, `size`, `modified`. For a folder inside it, `/api/files?path=folder` |
@@ -326,6 +327,15 @@ setInterval(async () => {
 - To measure, it sends about 7 small packets (pings) per second in total to the router and `1.1.1.1`
 - `state` is a guide. Check it against the other numbers
 
+### Tell devices apart
+
+`id` from `/api/id` is 32 characters long. The same site on the same device always gets the same value. Use it, for example, to register each device with a service.
+
+- It differs for each site (the `https://example.com` part). Even adding `www.` changes it. Two sites cannot compare values to find out that they are on the same device
+- It stays the same when you write the microSD again or reset the device. It changes when you replace the Raspberry Pi. A copied microSD gives a different value in another Raspberry Pi
+- The first request after starting can take about a second
+- It tells devices apart but does not prove that a device is genuine. Anyone who knows the value can send it from elsewhere. Do not rely on it alone for payments or sensitive data
+
 ### From a site on the internet
 
 This is off at first. To turn it on, turn on **Let sites use device info and controls** under **Page to show** on the [settings page](#settings-on-the-tv).
@@ -349,7 +359,10 @@ kiosk rotate 90     # 0 = landscape / 90 = portrait / 180 = landscape upside dow
 kiosk update
 ```
 
-Downloads the latest version, installs it, and restarts. The URL, rotation, resolution, and what pages saved on the device, such as logins, are kept. If you already have the latest version, nothing happens. `kiosk update check` only tells you whether there is a new version.
+Downloads the latest version, installs it, and restarts. The URL, rotation, resolution, and what pages saved on the device, such as logins, are kept. `kiosk update check` only tells you whether there is a new version.
+
+- Chromium, the browser, is updated too when there is a new version. If both are up to date, nothing happens
+- Nothing is updated automatically. Chromium updates include security fixes, so update now and then if the device opens sites on the internet. **Update** on the [settings page](#settings-on-the-tv) shows whether there is a new version
 
 ## Copy to more devices
 

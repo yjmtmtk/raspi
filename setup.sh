@@ -459,9 +459,40 @@ usage() {
   printf 'kiosk %-12s' 'screen'
   m "画面の細かさを見る、変える (kiosk screen 4k / fhd)" "Show or change the resolution (kiosk screen 4k / fhd)" "해상도 보기, 바꾸기 (kiosk screen 4k / fhd)" "查看或更改分辨率（kiosk screen 4k / fhd）" "查看或變更解析度（kiosk screen 4k / fhd）"
   printf 'kiosk %-12s' 'update'
-  m "最新版に更新する。URL や向きはそのまま (kiosk update check は、新しい版があるかを見るだけ)" "Update to the latest version. Keeps the URL and rotation (kiosk update check only looks for a new version)" "최신 버전으로 업데이트. URL과 방향은 그대로 (kiosk update check는 새 버전이 있는지만 확인)" "更新到最新版本。URL 和方向保持不变（kiosk update check 只检查是否有新版本）" "更新到最新版本。URL 和方向維持不變（kiosk update check 只檢查是否有新版本）"
+  m "キオスクと Chromium を最新版に更新する。URL や向きはそのまま (kiosk update check は、新しい版があるかを見るだけ)" "Update the kiosk and Chromium to the latest version. Keeps the URL and rotation (kiosk update check only looks for a new version)" "키오스크와 Chromium을 최신 버전으로 업데이트. URL과 방향은 그대로 (kiosk update check는 새 버전이 있는지만 확인)" "将信息亭和 Chromium 更新到最新版本。URL 和方向保持不变（kiosk update check 只检查是否有新版本）" "將資訊站和 Chromium 更新到最新版本。URL 和方向維持不變（kiosk update check 只檢查是否有新版本）"
   printf 'kiosk %-12s' 'undo'
   m "キオスクにする前の状態に戻す" "Go back to how it was before the kiosk" "키오스크 설치 전 상태로 되돌리기" "恢复到安装信息亭之前的状态" "恢復到安裝資訊站之前的狀態"
+}
+
+# Chromium の新しい版があれば、newer に入れる。確かめられなければ失敗を返す
+# sudo が要らないよう、一覧は自分の場所に取る。メモリの上なので、電源を切ると消える
+find_chromium() {
+  local place=${XDG_RUNTIME_DIR:-$tmp}/kiosk-apt source options now found
+  options=(-o "Dir::State::Lists=$place/lists" -o "Dir::Cache=$place/cache" -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= -o Debug::NoLocking=1)
+  # Chromium を配っている所だけを見る。Debian の一覧は大きく、時間がかかる
+  for source in /etc/apt/sources.list.d/raspi.{sources,list}; do
+    [ ! -e "$source" ] || { options+=(-o "Dir::Etc::SourceList=$source" -o Dir::Etc::SourceParts=-); break; }
+  done
+  mkdir -p "$place/lists/partial" "$place/cache/archives/partial" &&
+    apt-get "${options[@]}" -qq -o Acquire::Languages=none -o APT::Update::Error-Mode=any update >/dev/null 2>&1 || return 1
+  now=$(dpkg-query -W -f '${Version}' chromium 2>/dev/null) || return 1
+  found=$(LC_ALL=C apt-cache "${options[@]}" policy chromium | sed -n 's/^ *Candidate: //p')
+  newer=
+  ! dpkg --compare-versions "$found" gt "$now" || { newer=${found#*:}; newer=${newer%%-*}; }
+}
+
+update_chromium() {
+  printf '\n== [1/1] %s\n' "$(m "Chromium を $newer に更新" "Updating Chromium to $newer" "Chromium을 $newer 버전으로 업데이트" "将 Chromium 更新到 $newer" "將 Chromium 更新到 $newer")"
+  sudo dpkg --configure -a
+  if ! sudo apt-get update || ! sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade \
+    -o DPkg::Lock::Timeout=300 -o APT::Keep-Downloaded-Packages=false chromium; then
+    m "Chromium を更新できませんでした。ネットワークと SD カードの空きを確かめてください。" "Could not update Chromium. Check the network and the free space on the microSD." "Chromium을 업데이트하지 못했습니다. 네트워크와 microSD 여유 공간을 확인하세요." "无法更新 Chromium。请检查网络和 microSD 可用空间。" "無法更新 Chromium。請檢查網路和 microSD 可用空間。" >&2
+    exit 1
+  fi
+  sync
+  m "5秒後に再起動します (やめるときは Ctrl+C。新しい Chromium は次の起動から使います)" "Restarting in 5 seconds (Ctrl+C to cancel. The new Chromium is used from the next start)" "5초 후 다시 시작합니다 (취소: Ctrl+C. 새 Chromium은 다음 시작부터 사용합니다)" "5 秒后重启（按 Ctrl+C 取消。下次启动时使用新的 Chromium）" "5 秒後重新啟動（按 Ctrl+C 取消。下次啟動時使用新的 Chromium）"
+  sleep 5
+  sudo reboot
 }
 
 update() {
@@ -473,6 +504,17 @@ update() {
     exit 1
   fi
   if cmp -s "$tmp/latest.sh" "$LIB/setup.sh"; then
+    # キオスクが新しくなるときは、setup.sh が Chromium も新しくする。ここでは Chromium だけが古いときを見る
+    if ! find_chromium; then
+      m "Chromium の新しい版があるかを確かめられませんでした。ネットワークを確かめてください。何も変えていません。" "Could not check for a new version of Chromium. Check the network. Nothing was changed." "Chromium의 새 버전이 있는지 확인하지 못했습니다. 네트워크를 확인하세요. 아무것도 바꾸지 않았습니다." "无法检查 Chromium 是否有新版本。请检查网络。没有做任何更改。" "無法檢查 Chromium 是否有新版本。請檢查網路。沒有做任何變更。" >&2
+      exit 1
+    elif [ -n "$newer" ] && [ "${1:-}" = check ]; then
+      m "Chromium の新しい版があります ($newer)。" "A new version of Chromium is available ($newer)." "Chromium의 새 버전이 있습니다 ($newer)." "Chromium 有新版本（$newer）。" "Chromium 有新版本（$newer）。"
+      exit 0
+    elif [ -n "$newer" ]; then
+      update_chromium
+      exit 0
+    fi
     m "すでに最新です。" "Already up to date." "이미 최신 버전입니다." "已经是最新版本。" "已經是最新版本。"
     exit 0
   elif [ "${1:-}" = check ]; then
@@ -505,6 +547,9 @@ write_browser() {
 """指定 URL を Chromium の全画面で開き、落ちたり固まったりしたら開き直す (Sway の中で動く)"""
 
 import fcntl
+import functools
+import hashlib
+import hmac
 import http.server
 import io
 import json
@@ -743,6 +788,30 @@ def api_info(own, asked):
     # 名前は、別々のサイトが同じ端末だと見分ける手がかりになるので、外のサイトには返さない
     return {**({"name": os.uname().nodename} if own else {}), "model": model, "language": words.lang(), "temperature": temperature,
             "uptime": int(time.monotonic()), "storage": {"free": disk.free, "total": disk.total}}
+
+
+making = threading.Lock()
+
+
+@functools.cache
+def device_key():
+    """この端末だけの鍵。本体の番号と有線の MAC アドレスから作るので、microSD を作り直しても変わらず、複製した別の端末とは違う。
+    番号は桁が少ない機種があり、サイトが総当たりで割り出せないよう、わざと時間のかかる計算 (Pi 5 で約 0.4 秒) にする。
+    作り方を変えると、登録済みの ID が全部変わる。変えないこと"""
+    tree = Path("/proc/device-tree")
+    wired = (tree / "aliases/ethernet0").read_text().strip("\0/")
+    parts = (tree / "serial-number").read_bytes().strip(b"\0") + b"/" + (tree / wired / "local-mac-address").read_bytes()
+    return hashlib.scrypt(parts, salt=b"raspi-kiosk device id 1", n=2**17, r=8, p=1, maxmem=2**28, dklen=32)
+
+
+def api_id(own, asked):
+    """サイトごとに違い、同じ端末と同じサイトならいつも同じ ID。別々のサイトが突き合わせても、同じ端末とはわからない"""
+    try:
+        with making:
+            key = device_key()
+    except OSError:
+        raise Refused(503, m("本体の番号を読めません", "Could not read the serial number", "본체 번호를 읽을 수 없습니다", "无法读取本机编号", "無法讀取本機編號")) from None
+    return {"id": hmac.digest(key, asked["site"].encode(), "sha256").hex()[:32]}
 
 
 def api_network(own, asked):
@@ -1000,7 +1069,7 @@ def api_connection(own, asked):
 
 
 # 見るもの (GET) と、変えるもの (POST)
-READ = {"info": api_info, "network": api_network, "connection": api_connection, "files": api_files, "screen": api_screen, "volume": api_volume}
+READ = {"info": api_info, "id": api_id, "network": api_network, "connection": api_connection, "files": api_files, "screen": api_screen, "volume": api_volume}
 CHANGE = {"screen": api_screen, "volume": api_volume}
 
 
@@ -1060,7 +1129,11 @@ class Pages(http.server.SimpleHTTPRequestHandler):
             return super().do_GET()
         # 見るだけのときは、画面や音量を変えるための値を受け取らない
         path = parse_qs(urlsplit(self.path).query).get("path")
-        self.api(READ, {"path": path[0]} if path and urlsplit(self.path).path == "/api/files" else {})
+        name = urlsplit(self.path).path
+        asked = {"path": path[0]} if path and name == "/api/files" else {}
+        if name == "/api/id":
+            asked = {"site": self.headers.get("Origin") or site_of(LOCAL)}
+        self.api(READ, asked)
 
     def do_POST(self):
         try:
@@ -2194,9 +2267,9 @@ WORDS = {
     "最新版に更新する": ["Update to the latest version", "최신 버전으로 업데이트", "更新到最新版本", "更新到最新版本"],
     "最新版に更新しますか？": ["Update to the latest version?", "최신 버전으로 업데이트할까요?", "要更新到最新版本吗？", "要更新到最新版本嗎？"],
     "更新する": ["Update", "업데이트", "更新", "更新"],
-    "数分かかり、終わると自動で再起動します。URL や Wi-Fi はそのままです。": [
-        "This takes a few minutes and restarts at the end. The URL and Wi-Fi are kept.", "몇 분 걸리며, 끝나면 자동으로 다시 시작합니다. URL과 Wi-Fi는 그대로입니다.",
-        "需要几分钟，完成后自动重启。URL 和 Wi-Fi 保持不变。", "需要幾分鐘，完成後自動重新啟動。URL 和 Wi-Fi 維持不變。"],
+    "キオスクと Chromium を新しくします。数分かかり、終わると自動で再起動します。URL や Wi-Fi はそのままです。": [
+        "Updates the kiosk and Chromium. This takes a few minutes and restarts at the end. The URL and Wi-Fi are kept.", "키오스크와 Chromium을 업데이트합니다. 몇 분 걸리며, 끝나면 자동으로 다시 시작합니다. URL과 Wi-Fi는 그대로입니다.",
+        "更新信息亭和 Chromium。需要几分钟，完成后自动重启。URL 和 Wi-Fi 保持不变。", "更新資訊站和 Chromium。需要幾分鐘，完成後自動重新啟動。URL 和 Wi-Fi 維持不變。"],
     "再起動する": ["Restart", "다시 시작", "重启", "重新啟動"],
     "再起動しますか？": ["Restart?", "다시 시작할까요?", "要重启吗？", "要重新啟動嗎？"],
     "再起動しています…": ["Restarting…", "다시 시작하는 중…", "正在重启…", "正在重新啟動…"],
@@ -2247,11 +2320,11 @@ WORDS = {
     "する": ["On", "사용", "开启", "開啟"],
     "本体の情報と操作を、開いたサイトに許可しますか？": ["Let sites use device info and controls?", "연 사이트에 기기 정보와 조작을 허용할까요?", "要允许打开的网站使用设备信息和控制吗？", "要允許開啟的網站使用裝置資訊和控制嗎？"],
     "許可する": ["Allow", "허용", "允许", "允許"],
-    "使えるのは、画面に開いているサイトです。URL を変えても、許可したままです。\n見られるもの: 機種、言語、温度、空き容量、つながり方と調子\n変えられるもの: 画面のオン・オフ、音量\n端末と Wi-Fi の名前、microSD に入れたファイルは見せません。許可すると、ページを開き直します。": [
-        "Any site shown on the screen can use them, even after you change the URL.\nSites can see: model, language, temperature, free space, connection type and quality\nSites can change: screen on/off, volume\nThe device name, Wi-Fi name and your files on the microSD are not shared. The page is reopened.",
-        "화면에 열린 사이트가 쓸 수 있습니다. URL을 바꿔도 계속 허용됩니다.\n볼 수 있는 것: 기종, 언어, 온도, 여유 공간, 연결 방식과 상태\n바꿀 수 있는 것: 화면 켜기/끄기, 음량\n기기와 Wi-Fi의 이름, microSD에 넣은 파일은 알리지 않습니다. 허용하면 페이지를 다시 엽니다.",
-        "屏幕上打开的网站都可以使用。更改 URL 后仍然允许。\n可以查看：型号、语言、温度、可用空间、连接方式和状况\n可以更改：屏幕开关、音量\n不会提供设备名称、Wi-Fi 名称和 microSD 中的文件。允许后会重新打开页面。",
-        "螢幕上開啟的網站都可以使用。變更 URL 後仍然允許。\n可以查看：機型、語言、溫度、可用空間、連線方式和狀況\n可以變更：螢幕開關、音量\n不會提供裝置名稱、Wi-Fi 名稱和 microSD 中的檔案。允許後會重新開啟頁面。"],
+    "使えるのは、画面に開いているサイトです。URL を変えても、許可したままです。\n見られるもの: 機種、言語、温度、空き容量、つながり方と調子、サイトごとに違う端末の番号\n変えられるもの: 画面のオン・オフ、音量\n端末と Wi-Fi の名前、microSD に入れたファイルは見せません。許可すると、ページを開き直します。": [
+        "Any site shown on the screen can use them, even after you change the URL.\nSites can see: model, language, temperature, free space, connection type and quality, an ID for this device that differs for each site\nSites can change: screen on/off, volume\nThe device name, Wi-Fi name and your files on the microSD are not shared. The page is reopened.",
+        "화면에 열린 사이트가 쓸 수 있습니다. URL을 바꿔도 계속 허용됩니다.\n볼 수 있는 것: 기종, 언어, 온도, 여유 공간, 연결 방식과 상태, 사이트마다 다른 기기 번호\n바꿀 수 있는 것: 화면 켜기/끄기, 음량\n기기와 Wi-Fi의 이름, microSD에 넣은 파일은 알리지 않습니다. 허용하면 페이지를 다시 엽니다.",
+        "屏幕上打开的网站都可以使用。更改 URL 后仍然允许。\n可以查看：型号、语言、温度、可用空间、连接方式和状况、每个网站各不相同的设备编号\n可以更改：屏幕开关、音量\n不会提供设备名称、Wi-Fi 名称和 microSD 中的文件。允许后会重新打开页面。",
+        "螢幕上開啟的網站都可以使用。變更 URL 後仍然允許。\n可以查看：機型、語言、溫度、可用空間、連線方式和狀況、每個網站各不相同的裝置編號\n可以變更：螢幕開關、音量\n不會提供裝置名稱、Wi-Fi 名稱和 microSD 中的檔案。允許後會重新開啟頁面。"],
     "本体の情報と操作の許可をやめますか？": ["Stop letting sites use device info and controls?", "기기 정보와 조작 허용을 해제할까요?", "要停止允许使用设备信息和控制吗？", "要停止允許使用裝置資訊和控制嗎？"],
     "許可をやめる": ["Stop allowing", "허용 해제", "停止允许", "停止允許"],
     "いつものページを開き直します。": ["The page is reopened.", "페이지를 다시 엽니다.", "会重新打开页面。", "會重新開啟頁面。"],
@@ -2958,7 +3031,7 @@ def status():
     disk = shutil.disk_usage("/")
     pages = shutil.disk_usage("/srv/public_html") if os.path.ismount("/srv/public_html") else None
     installed = time.localtime(os.path.getmtime(f"{LIB}/setup.sh"))
-    chromium = run("dpkg-query", "-W", "-f", "${Version}", "chromium").stdout.split(".")[0]
+    chromium = run("dpkg-query", "-W", "-f", "${source:Upstream-Version}", "chromium").stdout
     return {
         # 招待リンクのような秘密を含むことがあるので、サイトの名前だけを出す
         "site": "microSD の中のページ" if url == browser.LOCAL else urlsplit(url).hostname or "file",
@@ -3515,7 +3588,7 @@ function machine(s, focus = 1) {
   const here = at => () => machine(s, at);
   const menu = list([
     ["← 戻る", "", up],
-    ["最新版に更新する", newest || "", () => sure("最新版に更新しますか？", "更新する", "数分かかり、終わると自動で再起動します。URL や Wi-Fi はそのままです。", here(1), update)],
+    ["最新版に更新する", newest || "", () => sure("最新版に更新しますか？", "更新する", "キオスクと Chromium を新しくします。数分かかり、終わると自動で再起動します。URL や Wi-Fi はそのままです。", here(1), update)],
     ["再起動する", "", () => sure("再起動しますか？", "再起動する", "", here(2), () => power("reboot", "再起動しています…", here(2)))],
     ["電源を切る", "", () => sure("電源を切りますか？", "電源を切る", "", here(3), () => power("poweroff", "電源を切っています…", here(3)))],
     ["ブラウザのデータを消す", "", () => data(here(4))],
@@ -3585,7 +3658,7 @@ function site(s) {
   function api() {
     const set = on => async () => { await ask("api", on); close(); };
     if (s.api) sure("本体の情報と操作の許可をやめますか？", "許可をやめる", "いつものページを開き直します。", () => site(s), set(false));
-    else sure("本体の情報と操作を、開いたサイトに許可しますか？", "許可する", "使えるのは、画面に開いているサイトです。URL を変えても、許可したままです。\n見られるもの: 機種、言語、温度、空き容量、つながり方と調子\n変えられるもの: 画面のオン・オフ、音量\n端末と Wi-Fi の名前、microSD に入れたファイルは見せません。許可すると、ページを開き直します。", () => site(s), set(true));
+    else sure("本体の情報と操作を、開いたサイトに許可しますか？", "許可する", "使えるのは、画面に開いているサイトです。URL を変えても、許可したままです。\n見られるもの: 機種、言語、温度、空き容量、つながり方と調子、サイトごとに違う端末の番号\n変えられるもの: 画面のオン・オフ、音量\n端末と Wi-Fi の名前、microSD に入れたファイルは見せません。許可すると、ページを開き直します。", () => site(s), set(true));
   }
 
   function old(url, number) {

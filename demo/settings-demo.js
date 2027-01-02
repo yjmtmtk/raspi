@@ -28,7 +28,7 @@ const DO = {
       ["IP アドレス", "192.168.1.23"],
       ["microSD の空き", S.pages ? `${27 - S.pages} GB / ${32 - S.pages} GB` : "27 GB / 32 GB"],
       ...(S.pages ? [["PUBLIC_HTML の空き", `${S.pages.toFixed(1)} GB / ${S.pages} GB`]] : []),
-      ["バージョン", ["{0} に導入 / Chromium {1}", "2026-12-31", "156"]],
+      ["バージョン", ["{0} に導入 / Chromium {1}", "2026-12-31", "156.0.8078.159"]],
     ],
   }),
   connection: () => ({ state: "good", router: { latency: 5.8, worst: 30.6, loss: 0 }, internet: { latency: 27.1, worst: 41.5, loss: 0 }, wifi: S.ssid ? { strength: -58 } : null }),
