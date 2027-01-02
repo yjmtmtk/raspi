@@ -1413,6 +1413,17 @@ def prepare_profile():
         lock.unlink(missing_ok=True)
 
 
+# ブラウザに渡す 3 番と 4 番は、いつも開いておく。空いていると起動に失敗する (ほかのスレッドと重なったときだけ起きる)
+for number in (3, 4):
+    try:
+        os.fstat(number)
+    except OSError:
+        nothing = os.open(os.devnull, os.O_RDWR)
+        if nothing != number:
+            os.dup2(nothing, number, inheritable=False)
+            os.close(nothing)
+
+
 class Gone(Exception):
     """ブラウザが終わった"""
 
