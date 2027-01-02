@@ -1634,6 +1634,14 @@ def stored():
     return [[site_of(key.partition("^")[0]), size, key if "^" in key else None] for key, size in found if site_of(key)]
 
 
+def indexed_db(site):
+    """IndexedDB のファイルの大きさ。フォルダーの名前は https_example.com_0 (0 はいつものポート)。前の Chromium では、後ろに .indexeddb.leveldb などが付く"""
+    at = urlsplit(site)
+    name = f"{at.scheme}_{at.netloc.removesuffix(f':{at.port}').replace(':', '_')}_{at.port or 0}"
+    kept = [path for top in (PROFILE / "Default/IndexedDB").glob("*") if f"{top.name}.".startswith(f"{name}.") for path in (top, *top.rglob("*"))]
+    return sum(path.stat().st_size for path in kept if path.is_file())
+
+
 def site_data(browser, home, asked):
     """サイトごとの、残っているデータの大きさ (大きい順)。asked の clear にサイトがあれば、先に消す"""
     clear = asked.get("clear")
@@ -1658,7 +1666,10 @@ def site_data(browser, home, asked):
             sizes[site] = sizes.get(site, 0) + size
         sizes.pop(None, None)
         for site in sizes:
-            sizes[site] += int(peek.call("Storage.getUsageAndQuota", {"origin": site}).get("usage", 0)) + peek.local_storage(site)
+            used = peek.call("Storage.getUsageAndQuota", {"origin": site})
+            # 起動してから一度も開いていないサイトの IndexedDB は 0 と返るので、ファイルの大きさと比べ、大きいほうをとる
+            listed = sum(one["usage"] for one in used.get("usageBreakdown", []) if one["storageType"] == "indexeddb")
+            sizes[site] += int(used.get("usage", 0) - listed + max(listed, indexed_db(site))) + peek.local_storage(site)
         for cookie in cookies:
             # Cookie にはポートの区別がない。同じ名前のサイトがなければ、Cookie だけのサイトとして出す
             host = cookie["domain"].lstrip(".")
