@@ -267,7 +267,7 @@ await fetch("/api/screen", {
 | `/api/id` | `id`: a number for this device that differs for each site. See [below](#tell-devices-apart) |
 | `/api/network` | `connected`, `type` (`"wifi"` or `"wired"`), `signal` (%), `ssid`, `ip` |
 | `/api/connection` | How well the connection is working, and why it is not. See [below](#check-the-connection) |
-| `/api/files` | `files`: what is in `public_html`, with `name`, `folder`, `url`, `type`, `size`, `modified`. For a folder inside it, `/api/files?path=folder` |
+| `/api/files` | `files`: what is in `public_html`, with `name`, `folder`, `url`, `type`, `size`, `modified`. For a folder inside it, `/api/files?path=folder`. `free`: [how much more you can save](#save-files), in bytes |
 | `/api/screen` | `on`, `width`, `height` |
 | `/api/volume` | `level` (0 to 100), `muted` |
 
@@ -295,6 +295,54 @@ This example shows the photos in `public_html` one after another. Save it as `in
   setInterval(next, 10000);
 </script>
 ```
+
+### Save files
+
+A page can write files in the `data` folder of `PUBLIC_HTML`, such as photos, recordings or form entries. They stay when you clear the browser data, and you can open them on a computer from the microSD.
+
+| Send | What it does |
+| --- | --- |
+| `PUT /api/files?path=data/name` | Saves the body. Replaces a file with the same name, and makes missing folders. Photos and videos can be sent as they are |
+| `PUT /api/files?path=data/name/` | Makes a folder when the name ends with `/` |
+| `DELETE /api/files?path=data/name` | Deletes a file, or a folder with everything in it |
+
+```js
+await fetch("/api/files?path=data/score.json", { method: "PUT", body: JSON.stringify({ best: 120 }) });
+const score = await (await fetch("/data/score.json")).json();
+```
+
+This example takes photos with the camera and lists them.
+
+```html
+<!doctype html>
+<video autoplay muted></video>
+<button>Take a photo</button>
+<div></div>
+<script>
+  const $ = name => document.querySelector(name);
+  async function list() {
+    const { files } = await (await fetch("/api/files?path=data/photos")).json();
+    $("div").replaceChildren(...(files || []).map(f => Object.assign(new Image(200), { src: f.url })));
+  }
+  $("button").onclick = async () => {
+    const canvas = new OffscreenCanvas($("video").videoWidth, $("video").videoHeight);
+    canvas.getContext("2d").drawImage($("video"), 0, 0);
+    const photo = await canvas.convertToBlob({ type: "image/jpeg" });
+    const saved = await fetch(`/api/files?path=data/photos/${Date.now()}.jpg`, { method: "PUT", body: photo });
+    if (!saved.ok) alert((await saved.json()).error);
+    list();
+  };
+  navigator.mediaDevices.getUserMedia({ video: true }).then(camera => $("video").srcObject = camera);
+  list();
+</script>
+```
+
+- You can only write inside `data`. Pages such as `index.html` cannot be changed
+- Only your own pages in `public_html` can do this. Other sites cannot write, even if you allow the API. JavaScript that your page loads from elsewhere can also change `data`
+- Devices without `PUBLIC_HTML` cannot write. `bootfs` is small, and the device does not start if it is damaged
+- A file is swapped in after it is fully written, so the old one is likely to survive if the power goes out
+- When less than 100 MB would be left free, nothing is saved and you get `507`
+- Use `encodeURIComponent` for names with characters such as `&`. Names cannot start with `.` or contain `: * ? " < > | \`
 
 ### Check the connection
 

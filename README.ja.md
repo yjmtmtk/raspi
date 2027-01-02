@@ -264,7 +264,7 @@ await fetch("/api/screen", {
 | `/api/id` | `id` この端末の、サイトごとに違う番号。[下](#端末を見分ける)で説明します |
 | `/api/network` | `connected` つながっているか、`type` `"wifi"` か `"wired"`、`signal` 電波 (%)、`ssid` Wi-Fi の名前、`ip` アドレス |
 | `/api/connection` | つながりの調子と、悪いときの理由。[下](#つながりの調子を見る)で説明します |
-| `/api/files` | `files` `public_html` の中の一覧。`name`、`folder`、`url`、`type`、`size`、`modified`。中のフォルダーは `/api/files?path=フォルダー名` |
+| `/api/files` | `files` `public_html` の中の一覧。`name`、`folder`、`url`、`type`、`size`、`modified`。中のフォルダーは `/api/files?path=フォルダー名`。`free` は[あと書ける大きさ](#ファイルを保存する) (バイト) |
 | `/api/screen` | `on` 画面がついているか、`width`、`height` |
 | `/api/volume` | `level` 音量 (0〜100)、`muted` 消音中か |
 
@@ -292,6 +292,54 @@ await fetch("/api/screen", {
   setInterval(next, 10000);
 </script>
 ```
+
+### ファイルを保存する
+
+`PUBLIC_HTML` の中の `data` フォルダーには、ページからファイルを書けます。撮った写真や録音、受付の記録などを残せます。ブラウザのデータを消しても残り、microSD をパソコンに挿せば開けます。
+
+| 送り方 | すること |
+| --- | --- |
+| `PUT /api/files?path=data/名前` | 送った中身を保存します。同じ名前があれば置き換え、途中のフォルダーがなければ作ります。写真や動画も、そのまま送れます |
+| `PUT /api/files?path=data/名前/` | 名前の最後が `/` なら、フォルダーを作ります |
+| `DELETE /api/files?path=data/名前` | ファイルを消します。フォルダーは、中身ごと消します |
+
+```js
+await fetch("/api/files?path=data/score.json", { method: "PUT", body: JSON.stringify({ best: 120 }) });
+const score = await (await fetch("/data/score.json")).json();
+```
+
+カメラで撮った写真をためて、一覧で見せる見本です。
+
+```html
+<!doctype html>
+<video autoplay muted></video>
+<button>撮る</button>
+<div></div>
+<script>
+  const $ = name => document.querySelector(name);
+  async function list() {
+    const { files } = await (await fetch("/api/files?path=data/photos")).json();
+    $("div").replaceChildren(...(files || []).map(f => Object.assign(new Image(200), { src: f.url })));
+  }
+  $("button").onclick = async () => {
+    const canvas = new OffscreenCanvas($("video").videoWidth, $("video").videoHeight);
+    canvas.getContext("2d").drawImage($("video"), 0, 0);
+    const photo = await canvas.convertToBlob({ type: "image/jpeg" });
+    const saved = await fetch(`/api/files?path=data/photos/${Date.now()}.jpg`, { method: "PUT", body: photo });
+    if (!saved.ok) alert((await saved.json()).error);
+    list();
+  };
+  navigator.mediaDevices.getUserMedia({ video: true }).then(camera => $("video").srcObject = camera);
+  list();
+</script>
+```
+
+- 書けるのは `data` の中だけです。`index.html` などのページは、書き換えられません
+- 使えるのは、`public_html` に置いた自分のページだけです。外のサイトからは、許可しても書けません。ページの中で外の JavaScript を読み込むと、それも `data` を書き換えられます
+- `PUBLIC_HTML` を作らなかった端末では書けません。`bootfs` は空きが少なく、壊れると起動できなくなるためです
+- 書いている途中で電源が切れても、前の中身が残りやすいよう、書き終えてから入れ替えます
+- 空きが 100 MB を切るときは保存せず、`507` を返します
+- 名前に日本語や `&` などが入るときは、`encodeURIComponent` を通します。`.` で始まる名前と、`: * ? " < > | \` は使えません
 
 ### つながりの調子を見る
 
